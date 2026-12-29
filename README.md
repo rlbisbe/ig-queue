@@ -23,6 +23,8 @@ Verify a domain you own in SES (DKIM) and set the `EMAIL_FROM` secret to an addr
 - Names sort by number: `2.jpg` goes before `10.jpg`. Case is ignored.
 - The next image is worked out on every run. A new `003.jpg` goes next even if `010.jpg` was already sent.
 - At most one scheduled image per folder and local day. If one fails, the other folders are still sent. The image stays in the queue, Lambda retries twice, then SNS alerts you.
+- On a phone it installs like an app: in Safari, Share → Add to Home Screen; in Chrome, menu → Install app. It asks for the password once more.
+- Each device keeps a copy of the lists and thumbnails, so the app opens at once and can be read without a connection. Changes need one. Logging out deletes the copy.
 - The history shows the last 30 images sent, with the text they were sent with. Older ones stay in the table.
 - If the email goes out but the database update fails after it, the retry sends the same image again.
 - JPEG, PNG and WebP, up to 20 MB. Text up to 2,200 characters, Instagram's limit.

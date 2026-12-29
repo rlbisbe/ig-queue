@@ -20,6 +20,7 @@ use ig_queue::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
@@ -29,6 +30,8 @@ const MAX_NAME: usize = 200;
 /// Instagram's own caption limit.
 const MAX_CAPTION: usize = 2200;
 const MAX_FOLDER_NAME: usize = 40;
+const PAGE: &str = include_str!("../../ui/index.html");
+const ICON: &str = include_str!("../../ui/icon.svg");
 /// The history shows this many images. Older ones stay in the table.
 const HISTORY: i32 = 30;
 
@@ -173,12 +176,18 @@ async fn index() -> impl IntoResponse {
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
     ];
-    (headers, Html(include_str!("../../ui/index.html")))
+    (headers, Html(PAGE))
 }
 
-async fn icon() -> impl IntoResponse {
-    let headers = [(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=86400")];
-    (headers, include_str!("../../ui/icon.svg"))
+/// The service worker. The version makes browsers install it again when the page changes.
+async fn worker() -> impl IntoResponse {
+    let version = hex::encode(Sha256::new().chain_update(PAGE).chain_update(ICON).finalize());
+    let headers = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")];
+    (headers, include_str!("../../ui/sw.js").replace("shell-VERSION", &format!("shell-{}", &version[..16])))
+}
+
+fn file(content_type: &'static str, body: &'static [u8]) -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "max-age=86400")], body)
 }
 
 #[derive(Deserialize)]
@@ -393,7 +402,16 @@ async fn main() -> Result<(), lambda_http::Error> {
         .layer(middleware::from_fn_with_state(app.clone(), require_login));
     let router = Router::new()
         .route("/", get(index))
-        .route("/icon.svg", get(icon))
+        .route("/sw.js", get(worker))
+        .route("/icon.svg", get(async || file("image/svg+xml", ICON.as_bytes())))
+        .route(
+            "/manifest.webmanifest",
+            get(async || file("application/manifest+json", include_bytes!("../../ui/manifest.webmanifest"))),
+        )
+        .route("/icon-192.png", get(async || file("image/png", include_bytes!("../../ui/icon-192.png"))))
+        .route("/icon-512.png", get(async || file("image/png", include_bytes!("../../ui/icon-512.png"))))
+        .route("/icon-maskable.png", get(async || file("image/png", include_bytes!("../../ui/icon-maskable.png"))))
+        .route("/icon-apple.png", get(async || file("image/png", include_bytes!("../../ui/icon-apple.png"))))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .merge(private)

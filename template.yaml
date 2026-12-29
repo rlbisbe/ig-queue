@@ -69,7 +69,7 @@ Resources:
       CorsConfiguration:
         CorsRules:
           - AllowedOrigins: ["*"]
-            AllowedMethods: [PUT]
+            AllowedMethods: [GET, PUT]
             AllowedHeaders: [content-type]
             MaxAge: 3000
       LifecycleConfiguration:

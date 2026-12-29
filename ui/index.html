@@ -6,7 +6,10 @@
 <meta name="robots" content="noindex">
 <title>Cola de Instagram</title>
 <meta name="theme-color" content="#8a5a3b">
+<meta name="apple-mobile-web-app-title" content="Cola Insta">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-apple.png">
+<link rel="manifest" href="manifest.webmanifest">
 <style>
 /* Tokens, then one block per component. Buttons are neutral unless a class
    gives them a role: primary, accent outline or danger outline. */
@@ -205,6 +208,7 @@ textarea { min-height: 130px; resize: vertical; }
 
 <script>
 const $ = (q) => document.querySelector(q);
+const OFFLINE = 'Sin conexión. Ves la última copia guardada en este dispositivo.';
 const MAX_BYTES = 20 * 1024 * 1024, MAX_CAPTION = 2200, GENERAL = 'general';
 let tab = 'queue', folders = [], current = null, target = null, loadId = 0;
 
@@ -216,7 +220,7 @@ async function api(method, path, body) {
       headers: body ? { 'content-type': 'application/json' } : {},
       body: body && JSON.stringify(body),
     });
-  } catch { throw new Error('Sin conexión. Inténtalo de nuevo.'); }
+  } catch { throw Object.assign(new Error('Sin conexión. Inténtalo de nuevo.'), { offline: true }); }
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== 'login') showLogin();
   if (!r.ok) throw new Error(data.error || 'Algo ha fallado. Inténtalo de nuevo.');
@@ -230,6 +234,8 @@ function say(el, msg, error = true) {
 }
 
 function showLogin() {
+  forget();
+  say($('#status'), '');
   $('#editor').close();
   $('#folder-editor').close();
   $('#app').hidden = true;
@@ -320,6 +326,16 @@ function render() {
 
 const pending = () => folders.flatMap((f) => f.images);
 
+function show(name, data) {
+  if (name === 'history') {
+    $('#list').replaceChildren(...data.images.map(card));
+    $('#empty').hidden = data.images.length > 0;
+  } else {
+    folders = data.folders;
+    render();
+  }
+}
+
 // The lists come from an index that can lag a moment behind a change,
 // so after one we re-read until `ready` sees it.
 async function load(ready = () => true) {
@@ -327,17 +343,26 @@ async function load(ready = () => true) {
   for (let attempt = 0; ; attempt++) {
     const data = await api('GET', tab);
     if (mine !== loadId) return;
-    if (tab === 'history') {
-      $('#list').replaceChildren(...data.images.map(card));
-      $('#empty').hidden = data.images.length > 0;
-      return;
+    if (tab === 'queue') folders = data.folders;
+    if (ready() || attempt === 5) {
+      save(tab, data);
+      return show(tab, data);
     }
-    folders = data.folders;
-    if (ready() || attempt === 5) break;
     await new Promise((r) => setTimeout(r, 400));
     if (mine !== loadId) return;
   }
-  render();
+}
+
+// Loads the open tab, then updates the rest of the copy on this device.
+async function refresh() {
+  try {
+    await load();
+    if ($('#status').textContent === OFFLINE) say($('#status'), '');
+    await keepCopy();
+  } catch (x) {
+    if ($('#app').hidden || uploading) return;
+    say($('#status'), x.offline && saved(tab) ? OFFLINE : x.message, !x.offline);
+  }
 }
 
 async function select(name) {
@@ -348,10 +373,48 @@ async function select(name) {
   $('#folders').replaceChildren();
   $('#list').replaceChildren();
   $('#empty').hidden = true;
-  try { await load(); } catch (x) { say($('#status'), x.message); }
+  const copy = saved(name);
+  if (copy) show(name, copy);
+  await refresh();
 }
 $('#tab-queue').onclick = () => { say($('#status'), ''); clearFolder(); select('queue'); };
 $('#tab-history').onclick = () => { say($('#status'), ''); clearFolder(); select('history'); };
+
+// The copy on this device: the last lists, and the thumbnails of the images in them.
+// It lets the app open at once and without a connection. Logging out deletes it.
+let copyId = 0;
+function saved(name) {
+  try { return JSON.parse(localStorage.getItem('saved-' + name)); } catch { return null; }
+}
+function save(name, data) {
+  try { localStorage.setItem('saved-' + name, JSON.stringify(data)); } catch { /* Full or blocked: no copy. */ }
+}
+function forget() {
+  copyId++;
+  loadId++;
+  for (const name of ['queue', 'history']) try { localStorage.removeItem('saved-' + name); } catch { /* Blocked. */ }
+  if (window.caches) caches.delete('thumbs').catch(() => {});
+}
+
+async function keepCopy() {
+  if (!window.caches) return;
+  const mine = ++copyId, other = tab === 'queue' ? 'history' : 'queue';
+  try {
+    const data = await api('GET', other);
+    if (mine !== copyId) return;
+    save(other, data);
+    const images = [...(saved('queue')?.folders || []).flatMap((f) => f.images), ...(saved('history')?.images || [])];
+    const wanted = new Map(images.map((i) => [i.thumb.split('?')[0], i.thumb]));
+    const cache = await caches.open('thumbs');
+    for (const { url } of await cache.keys()) if (!wanted.delete(url)) await cache.delete(url);
+    for (const [key, url] of wanted) {
+      // Not from the HTTP cache: what an <img> left there can't be read from here.
+      const r = await fetch(url, { cache: 'reload' });
+      if (mine !== copyId) return;
+      if (r.ok) await cache.put(key, r);
+    }
+  } catch { /* The next refresh tries again. */ }
+}
 
 // Uploading
 let uploading = false;
@@ -457,6 +520,7 @@ function openEditor(i) {
   $('#editor').showModal();
 }
 $('#close').onclick = () => $('#editor').close();
+form.querySelector('img').onerror = (e) => { if (current && e.target.src !== current.thumb) e.target.src = current.thumb; };
 $('#editor').onclose = () => { form.querySelector('img').removeAttribute('src'); };
 
 // Runs a change from a dialog, closes it and shows the result.
@@ -515,7 +579,28 @@ $('#folder-delete').onclick = (e) => {
     () => !folders.some((f) => f.id === id) && images.every((i) => folders[0].images.some((g) => g.id === i.id)));
 };
 
+// An installed app has no reload button, so it catches up when it comes back to the screen.
+const idle = () => !uploading && !document.querySelector('dialog[open]') && ($('#login').hidden || !$('#password').value);
+function wake() {
+  if (document.hidden) return;
+  worker?.update().catch(() => {});
+  if (!$('#app').hidden && idle()) refresh();
+}
+document.addEventListener('visibilitychange', wake);
+window.addEventListener('online', wake);
+
+let worker = null;
+if (navigator.serviceWorker) {
+  // A new version has taken over. If something is open, it shows the next time.
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (idle()) location.reload(); });
+  navigator.serviceWorker.register('sw.js').then((r) => { worker = r; }, () => {});
+}
+
 async function start() {
+  if (saved('queue')) {
+    $('#app').hidden = false;
+    return select('queue');
+  }
   try {
     await api('GET', 'queue');
     $('#login').hidden = true;
