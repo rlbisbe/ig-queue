@@ -47,11 +47,10 @@ impl Sender {
 
     async fn run(&self, now: DateTime<Utc>, day: Option<&str>) -> Result<Vec<String>> {
         let folders = self.store.folders().await?;
-        let default_text = self.store.default_text().await?;
         let (mut sent, mut failed, mut all_empty) = (vec![], vec![], true);
         for folder in &folders {
             // One folder's problem doesn't stop the others.
-            match self.once(day, &folder.id, now, self.send_next(folder, &default_text, now)).await {
+            match self.once(day, &folder.id, now, self.send_next(folder, now)).await {
                 Ok(Done::Yes(name)) => {
                     all_empty = false;
                     sent.push(name);
@@ -109,7 +108,7 @@ impl Sender {
     }
 
     /// Emails the next image of a folder and returns its name. None if the folder is empty.
-    async fn send_next(&self, folder: &Folder, default_text: &str, now: DateTime<Utc>) -> Result<Option<String>> {
+    async fn send_next(&self, folder: &Folder, now: DateTime<Utc>) -> Result<Option<String>> {
         let Some(img) = self.store.next(&folder.id).await? else { return Ok(None) };
         let left = (self.store.pending_count(&folder.id).await? - 1).max(0);
         let bytes = self
@@ -129,11 +128,10 @@ impl Sender {
         let verb = if left == 1 { "queda" } else { "quedan" };
         let place = if folder.id == GENERAL { String::new() } else { format!(" · {}", folder.name) };
         let subject = format!("Instagram{place}: {} ({verb} {left})", img.name);
-        let text = if img.caption.is_empty() { default_text } else { &img.caption };
-        let body = if text.is_empty() { "(sin texto)" } else { text };
+        let body = if img.caption.is_empty() { "(sin texto)" } else { &img.caption };
         self.email(&subject, body, Some(attachment(&img, bytes.to_vec())?)).await?;
 
-        if !self.store.mark_sent(&img.id, text, &folder.name, now).await? {
+        if !self.store.mark_sent(&img.id, &folder.name, now).await? {
             tracing::warn!(id = img.id, "image was deleted while it was being sent");
         }
         Ok(Some(img.name))

@@ -10,7 +10,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{get, patch, post, put},
+    routing::{get, patch, post},
 };
 use chrono::Utc;
 use ig_queue::{
@@ -226,7 +226,7 @@ async fn queue(State(app): Ctx) -> Api {
         let images = app.view(app.store.queue(&f.id).await?).await?;
         folders.push(json!({ "id": f.id, "name": f.name, "images": images }));
     }
-    Ok(Json(json!({ "text": app.store.default_text().await?, "folders": folders })))
+    Ok(Json(json!({ "folders": folders })))
 }
 
 async fn history(State(app): Ctx) -> Api {
@@ -249,18 +249,6 @@ async fn edit_folder(State(app): Ctx, Path(id): Path<Uuid>, Json(e): Json<Folder
     let id = id.to_string();
     app.check_folder(&id).await?;
     app.save_folder(id, e).await?;
-    Ok(Json(json!({})))
-}
-
-#[derive(Deserialize)]
-struct DefaultText {
-    text: String,
-}
-
-async fn edit_text(State(app): Ctx, Json(e): Json<DefaultText>) -> Api {
-    let text = e.text.trim();
-    check_length(text)?;
-    app.store.save_default_text(text).await?;
     Ok(Json(json!({})))
 }
 
@@ -397,7 +385,6 @@ async fn main() -> Result<(), lambda_http::Error> {
     let private = Router::new()
         .route("/api/queue", get(queue))
         .route("/api/history", get(history))
-        .route("/api/text", put(edit_text))
         .route("/api/folders", post(create_folder))
         .route("/api/folders/{id}", patch(edit_folder).delete(remove_folder))
         .route("/api/uploads", post(start_upload))

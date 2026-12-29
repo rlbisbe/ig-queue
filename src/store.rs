@@ -1,10 +1,9 @@
-//! DynamoDB access. One table, four kinds of item:
+//! DynamoDB access. One table, three kinds of item:
 //!
 //! - images: `id` is a UUID. `status` and `sort` feed the `by-status` index.
 //!   Pending images have the status `PENDING#<folder>` and sort by name.
 //!   Sent images sort by the time they were sent.
 //! - folders: `id` is `folder#<id>` and the status is `FOLDER`. The general one always exists and has no item.
-//! - the default text: one item with the status `DEFAULT_TEXT`, once it has been written.
 //! - daily locks: `id` is `run#YYYY-MM-DD#<folder>`. They have no `status`, so they stay out of the index.
 
 use crate::sort_key;
@@ -20,7 +19,6 @@ const INDEX: &str = "by-status";
 const PENDING: &str = "PENDING#";
 const FOLDER: &str = "FOLDER";
 const FOLDER_KEY: &str = "folder#";
-const DEFAULT_TEXT: &str = "DEFAULT_TEXT";
 /// The folder for images that aren't in any other. It can't be renamed or deleted.
 pub const GENERAL: &str = "general";
 const GENERAL_NAME: &str = "General";
@@ -135,25 +133,6 @@ impl Store {
             out.push(Folder { id, name: get(&item, "name")? });
         }
         Ok(out)
-    }
-
-    /// The text for images that have none of their own. Empty if it was never written.
-    pub async fn default_text(&self) -> Result<String> {
-        self.list(DEFAULT_TEXT).await?.first().map_or(Ok(String::new()), |i| get(i, "caption"))
-    }
-
-    pub async fn save_default_text(&self, text: &str) -> Result<()> {
-        self.db
-            .put_item()
-            .table_name(&self.table)
-            .item("id", s("default-text"))
-            .item("caption", s(text))
-            .item("status", s(DEFAULT_TEXT))
-            .item("sort", s("-"))
-            .send()
-            .await
-            .context("saving the default text")?;
-        Ok(())
     }
 
     /// Creates a folder, or renames it.
@@ -326,22 +305,21 @@ impl Store {
         }
     }
 
-    /// Moves an image to history, with the text it was sent with and the name its folder had.
+    /// Moves an image to history, with the name its folder had.
     /// Returns false if it was deleted meanwhile.
-    pub async fn mark_sent(&self, id: &str, text: &str, folder: &str, now: DateTime<Utc>) -> Result<bool> {
+    pub async fn mark_sent(&self, id: &str, folder: &str, now: DateTime<Utc>) -> Result<bool> {
         let at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
         let r = self
             .db
             .update_item()
             .table_name(&self.table)
             .key("id", s(id))
-            .update_expression("SET #s = :sent, sent_at = :at, #o = :at, caption = :c, folder = :f")
+            .update_expression("SET #s = :sent, sent_at = :at, #o = :at, folder = :f")
             .condition_expression("begins_with(#s, :p)")
             .expression_attribute_names("#s", "status")
             .expression_attribute_names("#o", "sort")
             .expression_attribute_values(":sent", s(SENT))
             .expression_attribute_values(":at", s(at))
-            .expression_attribute_values(":c", s(text))
             .expression_attribute_values(":f", s(folder))
             .expression_attribute_values(":p", s(PENDING))
             .send()
