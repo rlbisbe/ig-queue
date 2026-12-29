@@ -1,4 +1,4 @@
-use crate::store::{Claim, Image, Store};
+use crate::store::{Claim, Folder, GENERAL, Image, Store, text_of};
 use anyhow::{Context, Result, bail};
 use aws_sdk_sesv2::{
     primitives::Blob,
@@ -7,8 +7,17 @@ use aws_sdk_sesv2::{
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 
-/// Longer than the Lambda timeout (60 s), so a live run never loses its lock.
-const LEASE_SECS: i64 = 90;
+/// Longer than the Lambda timeout (120 s), so a live run never loses its lock.
+const LEASE_SECS: i64 = 150;
+
+enum Done {
+    /// What was sent.
+    Yes(String),
+    /// Another run did it today.
+    Earlier,
+    /// There was nothing to send.
+    Nothing,
+}
 
 pub struct Sender {
     pub store: Store,
@@ -20,49 +29,89 @@ pub struct Sender {
     pub tz: Tz,
 }
 
-#[derive(Debug, PartialEq)]
-pub enum Outcome {
-    Sent(String),
-    QueueEmpty,
-    AlreadyDone,
-}
+/// The lock of the "everything is empty" email, which belongs to no folder.
+const EMPTY_LOCK: &str = "empty";
 
 impl Sender {
-    /// The scheduled run: at most one per local day.
-    pub async fn run_daily(&self, now: DateTime<Utc>) -> Result<Outcome> {
+    /// The scheduled run: one email per folder, at most once per local day.
+    /// Returns the names of the images it sent.
+    pub async fn run_daily(&self, now: DateTime<Utc>) -> Result<Vec<String>> {
         let day = now.with_timezone(&self.tz).format("%Y-%m-%d").to_string();
-        match self.store.claim_day(&day, now, LEASE_SECS).await? {
-            Claim::Acquired => {}
-            Claim::AlreadyDone => return Ok(Outcome::AlreadyDone),
-            // An error makes Lambda try again later, in case the other run crashed.
-            Claim::InProgress => bail!("another run holds the lock for {day}"),
-        }
-        match self.send_next(now).await {
-            Ok(outcome) => {
-                self.store.finish_day(&day).await?;
-                Ok(outcome)
-            }
-            Err(e) => {
-                if let Err(release) = self.store.release_day(&day).await {
-                    tracing::error!("{release:#}");
-                }
-                Err(e)
-            }
-        }
+        self.run(now, Some(&day)).await
     }
 
-    /// Sends the next image now, ignoring the daily lock.
-    pub async fn send_next(&self, now: DateTime<Utc>) -> Result<Outcome> {
-        let Some(img) = self.store.next().await? else {
-            self.email(
-                "Instagram: la cola está vacía",
-                "No quedan imágenes por publicar. Sube más para continuar.",
-                None,
-            )
+    /// Sends the next image of every folder now, ignoring the daily locks.
+    pub async fn run_now(&self, now: DateTime<Utc>) -> Result<Vec<String>> {
+        self.run(now, None).await
+    }
+
+    async fn run(&self, now: DateTime<Utc>, day: Option<&str>) -> Result<Vec<String>> {
+        let folders = self.store.folders().await?;
+        let general = &folders[0];
+        let (mut sent, mut failed, mut all_empty) = (vec![], vec![], true);
+        for folder in &folders {
+            // One folder's problem doesn't stop the others.
+            match self.once(day, &folder.id, now, self.send_next(folder, general, now)).await {
+                Ok(Done::Yes(name)) => {
+                    all_empty = false;
+                    sent.push(name);
+                }
+                Ok(Done::Earlier) => all_empty = false,
+                Ok(Done::Nothing) => {}
+                Err(e) => {
+                    all_empty = false;
+                    failed.push(format!("{}: {e:#}", folder.name));
+                }
+            }
+        }
+        if all_empty {
+            self.once(day, EMPTY_LOCK, now, async {
+                self.email(
+                    "Instagram: la cola está vacía",
+                    "No quedan imágenes por publicar. Sube más para continuar.",
+                    None,
+                )
+                .await?;
+                Ok(Some(String::new()))
+            })
             .await?;
-            return Ok(Outcome::QueueEmpty);
-        };
-        let left = (self.store.pending_count().await? - 1).max(0);
+        }
+        // An error makes Lambda try again later. Folders already sent today are skipped then.
+        if !failed.is_empty() {
+            bail!("{} (sent: {sent:?})", failed.join("; "));
+        }
+        Ok(sent)
+    }
+
+    /// Does the work under its lock for the day, if there is a day.
+    /// Work that finds nothing to send leaves the lock free.
+    async fn once(
+        &self,
+        day: Option<&str>,
+        lock: &str,
+        now: DateTime<Utc>,
+        work: impl Future<Output = Result<Option<String>>>,
+    ) -> Result<Done> {
+        let done = |r: Option<String>| r.map_or(Done::Nothing, Done::Yes);
+        let Some(day) = day else { return work.await.map(done) };
+        match self.store.claim_day(day, lock, now, LEASE_SECS).await? {
+            Claim::Acquired => {}
+            Claim::AlreadyDone => return Ok(Done::Earlier),
+            Claim::InProgress => bail!("another run holds the lock for {day}"),
+        }
+        let result = work.await;
+        if let Ok(Some(_)) = result {
+            self.store.finish_day(day, lock).await?;
+        } else if let Err(release) = self.store.release_day(day, lock).await {
+            tracing::error!("{release:#}");
+        }
+        result.map(done)
+    }
+
+    /// Emails the next image of a folder and returns its name. None if the folder is empty.
+    async fn send_next(&self, folder: &Folder, general: &Folder, now: DateTime<Utc>) -> Result<Option<String>> {
+        let Some(img) = self.store.next(&folder.id).await? else { return Ok(None) };
+        let left = (self.store.pending_count(&folder.id).await? - 1).max(0);
         let bytes = self
             .s3
             .get_object()
@@ -78,14 +127,16 @@ impl Sender {
             .into_bytes();
 
         let verb = if left == 1 { "queda" } else { "quedan" };
-        let subject = format!("Instagram: {} ({verb} {left})", img.name);
-        let body = if img.caption.is_empty() { "(sin texto)" } else { &img.caption };
+        let place = if folder.id == GENERAL { String::new() } else { format!(" · {}", folder.name) };
+        let subject = format!("Instagram{place}: {} ({verb} {left})", img.name);
+        let text = text_of(&img, folder, general);
+        let body = if text.is_empty() { "(sin texto)" } else { text };
         self.email(&subject, body, Some(attachment(&img, bytes.to_vec())?)).await?;
 
-        if !self.store.mark_sent(&img.id, now).await? {
+        if !self.store.mark_sent(&img.id, text, &folder.name, now).await? {
             tracing::warn!(id = img.id, "image was deleted while it was being sent");
         }
-        Ok(Outcome::Sent(img.name))
+        Ok(Some(img.name))
     }
 
     async fn email(&self, subject: &str, body: &str, file: Option<Attachment>) -> Result<()> {

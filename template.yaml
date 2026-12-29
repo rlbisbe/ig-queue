@@ -12,8 +12,8 @@ Parameters:
     Description: Sender address on a domain already verified in SES. Empty means send from EmailTo.
   PostTime:
     Type: String
-    Default: "0 9 * * ? *"
-    Description: EventBridge cron fields, in the time zone below
+    Default: "0 9 ? * MON-SAT *"
+    Description: EventBridge cron fields, in the time zone below. No emails on Sundays.
   TimeZone:
     Type: String
     Default: Europe/Madrid
@@ -98,7 +98,7 @@ Resources:
       CodeUri: target/lambda/sender/
       MemorySize: 512
       # Keep below LEASE_SECS in src/sender.rs
-      Timeout: 60
+      Timeout: 120
       Environment:
         Variables:
           EMAIL_TO: !Ref EmailTo

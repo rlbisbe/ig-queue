@@ -36,7 +36,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--color-bg); color: var(--color-text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 h1 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -.01em; margin: 0; }
 /* The transparent outline shows up in high-contrast modes, which drop shadows. */
 :focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
@@ -62,11 +62,13 @@ button:disabled { opacity: .55; cursor: default; }
 /* Forms */
 .record-form, .login-form { display: flex; flex-direction: column; gap: .35rem; background: var(--color-surface); }
 label { margin-top: .5rem; font-size: .85rem; font-weight: 500; color: var(--color-muted); }
-input, textarea { width: 100%; min-height: 44px; padding: .6rem .75rem; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); font-size: 1rem; transition: border-color .15s, box-shadow .15s; }
-input:focus, textarea:focus { outline: 2px solid transparent; border-color: var(--color-accent); box-shadow: var(--focus-ring); }
+input, textarea, select { width: 100%; min-height: 44px; padding: .6rem .75rem; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); font-size: 1rem; transition: border-color .15s, box-shadow .15s; }
+input:focus, textarea:focus, select:focus { outline: 2px solid transparent; border-color: var(--color-accent); box-shadow: var(--focus-ring); }
 input:read-only, textarea:read-only { background: var(--color-bg); }
 textarea { min-height: 130px; resize: vertical; }
-.count { font-size: .8rem; color: var(--color-muted); text-align: right; font-variant-numeric: tabular-nums; }
+.field-foot { display: flex; justify-content: space-between; gap: 1rem; }
+.hint { margin: 0; font-size: .8rem; color: var(--color-muted); }
+.count { margin-left: auto; white-space: nowrap; font-size: .8rem; color: var(--color-muted); text-align: right; font-variant-numeric: tabular-nums; }
 .count-over { color: var(--color-danger); font-weight: 600; }
 .status { margin: .75rem 0 0; padding: .6rem .85rem; border-radius: var(--radius-sm); background: var(--color-accent-soft); font-weight: 600; white-space: pre-line; overflow-wrap: anywhere; }
 .status.error { color: var(--color-danger); background: var(--color-danger-soft); }
@@ -79,12 +81,24 @@ textarea { min-height: 130px; resize: vertical; }
 .login-form .button-primary { margin-top: .75rem; min-height: 48px; }
 
 /* Tabs */
-.toolbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 61px; background: var(--color-bg); border-bottom: 1px solid var(--color-border); margin-bottom: 1.1rem; }
+/* The status stays in view: uploads can start far down the page. */
+.sticky { position: sticky; top: 0; z-index: 1; margin-bottom: 1.1rem; background: var(--color-bg); }
+.sticky .status { max-height: 40dvh; overflow: auto; }
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 61px; border-bottom: 1px solid var(--color-border); }
 .tab-list { display: flex; gap: .25rem; align-self: flex-end; margin-bottom: -1px; }
 [role=tab] { padding: .5rem .9rem; background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--color-muted); font-size: 1rem; transition: none; }
 [role=tab]:hover { color: var(--color-text); background: none; border-color: transparent; }
 [role=tab][aria-selected=true] { color: var(--color-accent); border-bottom-color: var(--color-accent); font-weight: 600; }
-.toolbar + .status { margin: 0 0 1.1rem; }
+
+/* Folders */
+.folder + .folder { margin-top: 2rem; }
+.folder-header { display: flex; align-items: center; gap: .5rem; margin-bottom: .6rem; }
+.folder-header h2 { display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0; margin: 0; font-size: 1.2rem; line-height: 1.3; }
+.folder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-count { flex: none; padding: .05rem .5rem; border-radius: 999px; background: var(--color-border); color: var(--color-muted); font-size: .75rem; font-weight: 600; line-height: 1.5; }
+.button-inline { flex: none; min-height: 40px; padding: .35rem .8rem; font-size: .875rem; }
+.folder-text { margin: -.25rem 0 .75rem; color: var(--color-muted); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-empty { margin: 0; padding: 1rem; border: 1px dashed var(--color-border-strong); border-radius: var(--radius); color: var(--color-muted); font-size: .9rem; text-align: center; }
 
 /* Image cards */
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; }
@@ -95,16 +109,18 @@ textarea { min-height: 130px; resize: vertical; }
 .row div { min-width: 0; }
 .name { display: block; font-size: 1rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .text { color: var(--color-muted); font-size: .9rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.default-badge { display: inline-block; margin-top: .2rem; padding: .1rem .55rem; border-radius: 999px; background: var(--color-accent-soft); color: var(--color-accent-hover); font-size: .75rem; font-weight: 600; line-height: 1.5; }
 .date { color: var(--color-muted); font-size: .8rem; }
 .empty { color: var(--color-muted); padding: 3rem 0; margin: 0; text-align: center; }
-.more { display: flex; margin: 1.25rem auto 0; }
 
 /* Dialog */
 .app-dialog { width: min(35rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; padding: 0; border: 0; border-radius: var(--radius); background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-lg); }
 .app-dialog::backdrop { background: rgba(43, 38, 32, .45); backdrop-filter: blur(2px); }
 .app-dialog .record-form { padding: 1.4rem; }
-.app-dialog img { width: 100%; max-height: 42dvh; object-fit: contain; border-radius: var(--radius-sm); background: var(--color-bg-sunken); display: block; }
-.dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: .6rem; margin-top: 1rem; }
+.app-dialog h2 { margin: 0 0 .25rem; font-size: 1.25rem; line-height: 1.3; }
+.app-dialog img { width: 100%; max-height: 34dvh; object-fit: contain; border-radius: var(--radius-sm); background: var(--color-bg-sunken); display: block; }
+.dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: .5rem; margin-top: 1rem; }
+.dialog-actions button { padding-inline: .8rem; }
 .dialog-actions .button-danger-outline { margin-right: auto; }
 
 @media (min-width: 640px) {
@@ -131,19 +147,21 @@ textarea { min-height: 130px; resize: vertical; }
     <button id="logout" class="app-logout">Salir</button>
   </header>
   <main class="app-main">
+    <div class="sticky">
     <div class="toolbar">
       <div class="tab-list" role="tablist" aria-label="Vistas">
         <button role="tab" id="tab-queue" aria-controls="panel" aria-selected="true">Cola</button>
         <button role="tab" id="tab-history" aria-controls="panel" aria-selected="false">Historial</button>
       </div>
-      <button id="add" class="button-accent-outline">+ Añadir imágenes</button>
+      <button id="new-folder" class="button-accent-outline">+ Nueva carpeta</button>
       <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
     </div>
     <div id="status" class="status" role="status" hidden></div>
+    </div>
     <section id="panel" role="tabpanel" aria-labelledby="tab-queue">
+      <div id="folders"></div>
       <ul id="list" class="list"></ul>
-      <p id="empty" class="empty" hidden></p>
-      <button id="more" class="more" hidden>Ver anteriores</button>
+      <p id="empty" class="empty" hidden>Todavía no se ha enviado nada.</p>
     </section>
   </main>
 </div>
@@ -153,9 +171,11 @@ textarea { min-height: 130px; resize: vertical; }
     <img alt="">
     <label for="name">Nombre</label>
     <input id="name" name="name" maxlength="200" required autocomplete="off">
+    <label for="folder">Carpeta</label>
+    <select id="folder" name="folder"></select>
     <label for="caption">Texto</label>
     <textarea id="caption" name="caption"></textarea>
-    <div class="count"></div>
+    <div class="field-foot"><p class="hint"></p><div class="count"></div></div>
     <div class="status error" role="alert" hidden></div>
     <div class="dialog-actions">
       <button type="button" class="button-danger-outline" id="delete">Eliminar</button>
@@ -165,10 +185,27 @@ textarea { min-height: 130px; resize: vertical; }
   </form>
 </dialog>
 
+<dialog id="folder-editor" class="app-dialog" aria-labelledby="folder-title">
+  <form class="record-form">
+    <h2 id="folder-title"></h2>
+    <label for="folder-name">Nombre</label>
+    <input id="folder-name" name="name" maxlength="40" required autocomplete="off">
+    <label for="folder-text">Texto por defecto</label>
+    <textarea id="folder-text" name="text"></textarea>
+    <div class="field-foot"><p class="hint"></p><div class="count"></div></div>
+    <div class="status error" role="alert" hidden></div>
+    <div class="dialog-actions">
+      <button type="button" class="button-danger-outline" id="folder-delete">Eliminar</button>
+      <button type="button" id="folder-close">Cerrar</button>
+      <button class="button-primary" id="folder-save">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 const $ = (q) => document.querySelector(q);
-const MAX_BYTES = 20 * 1024 * 1024, MAX_CAPTION = 2200;
-let tab = 'queue', images = [], current = null, loadId = 0;
+const MAX_BYTES = 20 * 1024 * 1024, MAX_CAPTION = 2200, GENERAL = 'general';
+let tab = 'queue', folders = [], current = null, target = null, loadId = 0;
 
 async function api(method, path, body) {
   let r;
@@ -193,6 +230,7 @@ function say(el, msg, error = true) {
 
 function showLogin() {
   $('#editor').close();
+  $('#folder-editor').close();
   $('#app').hidden = true;
   $('#login').hidden = false;
 }
@@ -213,67 +251,80 @@ $('#logout').onclick = async () => {
   try { await api('POST', 'logout'); showLogin(); } catch (x) { say($('#status'), x.message); }
 };
 
-function render() {
-  $('#list').replaceChildren(...images.map((i) => {
-    const li = document.createElement('li'), row = document.createElement('button');
-    row.className = 'row';
-    const img = Object.assign(document.createElement('img'), { src: i.thumb, alt: '', loading: 'lazy' });
-    const box = document.createElement('div');
-    const add = (cls, t) => box.append(Object.assign(document.createElement('span'), { className: cls, textContent: t }));
-    if (i.sent_at) {
-      add('date', new Date(i.sent_at).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }));
-    }
-    add('name', i.name);
-    add('text', i.caption || (i.sent_at ? 'Sin texto' : 'Añadir texto'));
-    row.append(img, box);
-    row.onclick = () => openEditor(i);
-    li.append(row);
-    return li;
-  }));
-  $('#empty').hidden = images.length > 0;
-  $('#empty').textContent = tab === 'queue' ? 'La cola está vacía. Añade imágenes para llenarla.' : 'Todavía no se ha enviado nada.';
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
 }
 
-// The list comes from an index that can lag a moment behind a change,
+// The text an image gets if it has none of its own.
+const defaultText = (id) => folders.find((f) => f.id === id)?.text || folders[0]?.text || '';
+
+function card(i) {
+  const box = el('div');
+  if (i.sent_at) {
+    const date = new Date(i.sent_at).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    box.append(el('span', { className: 'date', textContent: `${date} · ${i.folder}` }));
+  }
+  box.append(el('span', { className: 'name', textContent: i.name }));
+  const text = i.caption || (i.sent_at ? '' : defaultText(i.folder));
+  box.append(el('span', { className: 'text', textContent: text || (i.sent_at ? 'Sin texto' : 'Añadir texto') }));
+  if (text && !i.caption) box.append(el('span', { className: 'default-badge', textContent: 'Texto por defecto' }));
+  const row = el('button', { className: 'row', onclick: () => openEditor(i) }, el('img', { src: i.thumb, alt: '', loading: 'lazy' }), box);
+  return el('li', {}, row);
+}
+
+function section(f) {
+  const n = f.images.length;
+  const s = el('section', { className: 'folder' },
+    el('div', { className: 'folder-header' },
+      el('h2', {},
+        el('span', { className: 'folder-name', textContent: f.name }),
+        el('span', { className: 'folder-count', textContent: n, title: n === 1 ? '1 imagen' : `${n} imágenes` })),
+      el('button', { className: 'button-inline', textContent: 'Editar', ariaLabel: `Editar ${f.name}`, onclick: () => openFolder(f) }),
+      el('button', { className: 'button-inline button-accent-outline add', textContent: '+ Imágenes', ariaLabel: `Añadir imágenes a ${f.name}`, disabled: uploading, onclick: () => { target = f.id; $('#files').click(); } })));
+  if (f.text) s.append(el('p', { className: 'folder-text', textContent: 'Por defecto: ' + f.text }));
+  s.append(n ? el('ul', { className: 'list' }, ...f.images.map(card)) : el('p', { className: 'folder-empty', textContent: 'No hay imágenes en esta carpeta.' }));
+  return s;
+}
+
+const pending = () => folders.flatMap((f) => f.images);
+
+// The lists come from an index that can lag a moment behind a change,
 // so after one we re-read until `ready` sees it.
 async function load(ready = () => true) {
   const mine = ++loadId;
   for (let attempt = 0; ; attempt++) {
     const data = await api('GET', tab);
     if (mine !== loadId) return;
-    images = data.images;
-    $('#more').hidden = !data.more;
-    if (ready(images) || attempt === 5) break;
+    if (tab === 'history') {
+      $('#list').replaceChildren(...data.images.map(card));
+      $('#empty').hidden = data.images.length > 0;
+      return;
+    }
+    folders = data.folders;
+    if (ready() || attempt === 5) break;
     await new Promise((r) => setTimeout(r, 400));
     if (mine !== loadId) return;
   }
-  render();
+  $('#folders').replaceChildren(...folders.map(section));
 }
-
-$('#more').onclick = async () => {
-  const mine = loadId;
-  try {
-    const data = await api('GET', 'history?before=' + encodeURIComponent(images.at(-1).sent_at));
-    if (mine !== loadId) return;
-    images = images.concat(data.images);
-    $('#more').hidden = !data.more;
-    render();
-  } catch (x) { say($('#status'), x.message); }
-};
 
 async function select(name) {
   tab = name;
   for (const t of ['queue', 'history']) $('#tab-' + t).setAttribute('aria-selected', t === name);
   $('#panel').setAttribute('aria-labelledby', 'tab-' + name);
-  $('#add').hidden = name !== 'queue';
+  $('#new-folder').hidden = name !== 'queue';
+  $('#folders').replaceChildren();
   $('#list').replaceChildren();
-  $('#empty').hidden = $('#more').hidden = true;
+  $('#empty').hidden = true;
   try { await load(); } catch (x) { say($('#status'), x.message); }
 }
 $('#tab-queue').onclick = () => { say($('#status'), ''); select('queue'); };
 $('#tab-history').onclick = () => { say($('#status'), ''); select('history'); };
 
 // Uploading
+let uploading = false;
 async function thumbnail(file) {
   const url = URL.createObjectURL(file);
   try {
@@ -302,95 +353,157 @@ async function put(url, body, type) {
   if (!r.ok) throw new Error('el almacenamiento ha rechazado la subida');
 }
 
-async function upload(file) {
+async function upload(file, folder) {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('usa JPEG, PNG o WebP');
   if (file.size > MAX_BYTES) throw new Error('ocupa más de 20 MB');
   const thumb = await thumbnail(file);
   const u = await api('POST', 'uploads', { content_type: file.type, size: file.size, thumb_size: thumb.size });
   await Promise.all([put(u.image_url, file, file.type), put(u.thumb_url, thumb, 'image/jpeg')]);
-  return (await api('POST', 'images', { id: u.id, name: file.name.slice(0, 200) })).id;
+  return (await api('POST', 'images', { id: u.id, name: file.name.slice(0, 200), folder })).id;
 }
 
-$('#add').onclick = () => $('#files').click();
+function busy(on) {
+  uploading = on;
+  for (const b of document.querySelectorAll('.add')) b.disabled = on;
+}
+
 $('#files').onchange = async (e) => {
-  const files = [...e.target.files], done = [], failed = [];
+  const files = [...e.target.files], folder = target, done = [], failed = [];
   e.target.value = '';
   if (!files.length) return;
-  $('#add').disabled = true;
-  for (const [n, f] of files.entries()) {
-    say($('#status'), `Subiendo ${n + 1} de ${files.length}: ${f.name}`, false);
-    try { done.push(await upload(f)); } catch (x) { failed.push(`${f.name}: ${x.message}`); }
-  }
+  busy(true);
+  const progress = () => say($('#status'), `Subiendo imágenes: ${done.length + failed.length} de ${files.length}`, false);
+  progress();
+  const waiting = [...files];
+  const worker = async () => {
+    for (let f; (f = waiting.shift());) {
+      try { done.push(await upload(f, folder)); } catch (x) { failed.push(`${f.name}: ${x.message}`); }
+      progress();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
   say($('#status'), failed.length ? 'No se han añadido:\n' + failed.join('\n') : '');
-  $('#add').disabled = false;
+  busy(false);
   if (tab !== 'queue' || !done.length) return;
   try {
-    await load((list) => done.every((id) => list.some((i) => i.id === id)));
-    const only = done.length === 1 && images.find((i) => i.id === done[0]);
-    if (only && !$('#editor').open) openEditor(only);
+    await load(() => done.every((id) => pending().some((i) => i.id === id)));
+    const only = files.length === 1 && pending().find((i) => i.id === done[0]);
+    if (only && !document.querySelector('dialog[open]')) openEditor(only);
   } catch (x) { say($('#status'), x.message); }
 };
+window.onbeforeunload = (e) => { if (uploading) e.preventDefault(); };
 
 // Editing
-const form = $('#editor form'), formError = form.querySelector('.status');
-function count() {
-  const n = [...form.caption.value].length;
-  form.querySelector('.count').textContent = `${n} / ${MAX_CAPTION}`;
-  form.querySelector('.count').classList.toggle('count-over', n > MAX_CAPTION);
-}
-form.caption.oninput = count;
+const form = $('#editor form'), folderForm = $('#folder-editor form');
 
-function disarm() { $('#delete').textContent = 'Eliminar'; delete $('#delete').dataset.armed; }
+function count(f, field) {
+  const n = [...field.value].length, c = f.querySelector('.count');
+  c.textContent = `${n} / ${MAX_CAPTION}`;
+  c.classList.toggle('count-over', n > MAX_CAPTION);
+}
+form.caption.oninput = () => count(form, form.caption);
+folderForm.elements.text.oninput = () => count(folderForm, folderForm.elements.text);
+
+// Deleting takes two taps.
+function disarm(b) { b.textContent = 'Eliminar'; delete b.dataset.armed; }
+function confirmed(b) {
+  if (b.dataset.armed) return true;
+  b.dataset.armed = '1';
+  b.textContent = '¿Seguro?';
+}
+
+function showDefault() {
+  const text = current.sent_at ? '' : defaultText(form.elements.folder.value);
+  form.caption.placeholder = text;
+  form.querySelector('.hint').textContent = text ? 'Si lo dejas vacío, se envía el texto por defecto.' : '';
+}
+form.elements.folder.onchange = showDefault;
 
 function openEditor(i) {
   current = i;
+  const sent = !!i.sent_at;
   form.querySelector('img').src = i.full;
   form.elements.name.value = i.name;
   form.caption.value = i.caption;
-  const sent = !!i.sent_at;
+  form.elements.folder.replaceChildren(...(sent ? [new Option(i.folder)] : folders.map((f) => new Option(f.name, f.id, false, f.id === i.folder))));
+  form.elements.folder.disabled = sent;
   form.elements.name.readOnly = form.caption.readOnly = sent;
   $('#save').hidden = $('#delete').hidden = sent;
-  say(formError, '');
-  disarm();
-  count();
+  say(form.querySelector('.status'), '');
+  disarm($('#delete'));
+  showDefault();
+  count(form, form.caption);
   $('#editor').showModal();
 }
 $('#close').onclick = () => $('#editor').close();
 $('#editor').onclose = () => { form.querySelector('img').removeAttribute('src'); };
 
-async function change(run, ready) {
-  $('#save').disabled = $('#delete').disabled = true;
+// Runs a change from a dialog, closes it and shows the result.
+async function change(dialog, run, ready) {
+  const buttons = dialog.querySelectorAll('.button-primary, .button-danger-outline');
+  for (const b of buttons) b.disabled = true;
   try {
-    await run();
-    $('#editor').close();
-    await load(ready);
+    const result = await run();
+    dialog.close();
+    await load(() => ready(result));
   } catch (x) {
-    if ($('#editor').open) say(formError, x.message); else say($('#status'), x.message);
+    say(dialog.open ? dialog.querySelector('.status') : $('#status'), x.message);
   }
-  $('#save').disabled = $('#delete').disabled = false;
+  for (const b of buttons) b.disabled = false;
 }
 
 form.onsubmit = (e) => {
   e.preventDefault();
-  const { id } = current, name = form.elements.name.value.trim(), caption = form.caption.value.trim();
-  change(
-    () => api('PATCH', 'images/' + id, { name, caption }),
-    (list) => list.some((i) => i.id === id && i.name === name && i.caption === caption),
-  );
+  const { id } = current, name = form.elements.name.value.trim(), caption = form.caption.value.trim(), folder = form.elements.folder.value;
+  change($('#editor'),
+    () => api('PATCH', 'images/' + id, { name, caption, folder }),
+    () => pending().some((i) => i.id === id && i.name === name && i.caption === caption && i.folder === folder));
 };
-$('#delete').onclick = () => {
-  if (!$('#delete').dataset.armed) {
-    $('#delete').dataset.armed = '1';
-    $('#delete').textContent = 'Pulsa otra vez para eliminar';
-    return;
-  }
+$('#delete').onclick = (e) => {
+  if (!confirmed(e.target)) return;
   const { id } = current;
-  change(() => api('DELETE', 'images/' + id), (list) => !list.some((i) => i.id === id));
+  change($('#editor'), () => api('DELETE', 'images/' + id), () => !pending().some((i) => i.id === id));
+};
+
+// Folders
+let folder = null;
+
+function openFolder(f) {
+  folder = f;
+  const general = f?.id === GENERAL;
+  $('#folder-title').textContent = f ? 'Editar carpeta' : 'Nueva carpeta';
+  folderForm.elements.name.value = f?.name || '';
+  folderForm.elements.name.readOnly = general;
+  folderForm.elements.text.value = f?.text || '';
+  folderForm.elements.text.placeholder = general ? '' : folders[0]?.text || '';
+  folderForm.querySelector('.hint').textContent = general
+    ? 'Para las imágenes sin texto propio, en cualquier carpeta que no tenga el suyo.'
+    : 'Para las imágenes de esta carpeta sin texto propio.' + (f ? ' Si eliminas la carpeta, sus imágenes pasan a General.' : '');
+  $('#folder-delete').hidden = !f || general;
+  say(folderForm.querySelector('.status'), '');
+  disarm($('#folder-delete'));
+  count(folderForm, folderForm.elements.text);
+  $('#folder-editor').showModal();
+}
+$('#new-folder').onclick = () => openFolder(null);
+$('#folder-close').onclick = () => $('#folder-editor').close();
+
+folderForm.onsubmit = (e) => {
+  e.preventDefault();
+  const id = folder?.id, name = folderForm.elements.name.value.trim(), text = folderForm.elements.text.value.trim();
+  change($('#folder-editor'),
+    () => (id ? api('PATCH', 'folders/' + id, { name, text }) : api('POST', 'folders', { name, text })),
+    (made) => folders.some((f) => f.id === (id || made.id) && f.name === name && f.text === text));
+};
+$('#folder-delete').onclick = (e) => {
+  if (!confirmed(e.target)) return;
+  const { id, images } = folder;
+  change($('#folder-editor'), () => api('DELETE', 'folders/' + id),
+    () => !folders.some((f) => f.id === id) && images.every((i) => folders[0].images.some((g) => g.id === i.id)));
 };
 
 async function start() {
   try {
-    images = [];
     await api('GET', 'queue');
     $('#login').hidden = true;
     $('#app').hidden = false;

@@ -39,7 +39,7 @@ The `aws` commands go in **CloudShell**, the terminal in the AWS console, which 
    In the repository, under **Settings > Secrets and variables > Actions > New repository secret**, add:
 
    - `AWS_DEPLOY_ROLE_ARN`: what the command showed.
-   - `EMAIL_TO`: the address that gets the daily image and the alerts.
+   - `EMAIL_TO`: the address that gets the daily images and the alerts.
    - `EMAIL_FROM`, optional: a sender on a domain verified in SES. See "Avoiding the spam folder" in the [README](../README.md).
 
    They are secrets because the repository is public, and so are its deployment logs.
@@ -57,7 +57,7 @@ The `aws` commands go in **CloudShell**, the terminal in the AWS console, which 
 
 ## Day to day
 
-- **Try the email.** This sends the next image now and moves it to the history. It doesn't count as the daily run.
+- **Try the email.** This sends the next image of every folder now and moves them to the history. It doesn't count as the daily run.
 
   ```bash
   aws lambda invoke --region eu-north-1 --function-name ig-queue-sender --cli-binary-format raw-in-base64-out --payload '{"force": true}' /dev/stdout
@@ -69,6 +69,8 @@ The `aws` commands go in **CloudShell**, the terminal in the AWS console, which 
   aws lambda update-function-configuration --region eu-north-1 --function-name ig-queue-app --description "Password changed $(date +%F)" --query LastUpdateStatus
   ```
 
+- **Days and time:** `PostTime` in `template.yaml`. Once deployed, AWS keeps the value it has: to change it, also add
+  `"PostTime=..."` to `--parameter-overrides` in `.github/workflows/deploy.yml`.
 - **Logs:** `aws logs tail /aws/lambda/ig-queue-sender --region eu-north-1 --since 1d`, or `ig-queue-app`.
 - **Change permissions:** edit `bootstrap.yaml` and run step 1 again.
 

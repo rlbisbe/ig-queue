@@ -21,17 +21,17 @@ async fn main() -> Result<(), Error> {
     };
     let sender = &sender;
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
-        // {"force": true} sends the next image right away, whatever happened today.
+        // {"force": true} sends the next image of every folder right away, whatever happened today.
         let force = event.payload["force"] == json!(true);
         let result = if force {
-            sender.send_next(Utc::now()).await
+            sender.run_now(Utc::now()).await
         } else {
             sender.run_daily(Utc::now()).await
         };
         match result {
-            Ok(outcome) => {
-                tracing::info!(?outcome, force, "run finished");
-                Ok(json!({ "outcome": format!("{outcome:?}") }))
+            Ok(sent) => {
+                tracing::info!(?sent, force, "run finished");
+                Ok(json!({ "sent": sent }))
             }
             Err(e) => {
                 tracing::error!("{e:#}");

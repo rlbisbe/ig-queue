@@ -6,7 +6,7 @@ use aws_sdk_s3::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, Request, State},
+    extract::{Path, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
@@ -16,7 +16,7 @@ use chrono::Utc;
 use ig_queue::{
     config,
     session::{self, Sessions},
-    store::{Image, Store},
+    store::{Folder, GENERAL, Image, Store},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,7 +28,9 @@ const MAX_THUMB_BYTES: i64 = 300 * 1024;
 const MAX_NAME: usize = 200;
 /// Instagram's own caption limit.
 const MAX_CAPTION: usize = 2200;
-const HISTORY_PAGE: i32 = 60;
+const MAX_FOLDER_NAME: usize = 40;
+/// The history shows this many images. Older ones stay in the table.
+const HISTORY: i32 = 30;
 
 struct App {
     store: Store,
@@ -92,19 +94,40 @@ impl App {
         Ok(req.uri().to_string())
     }
 
-    async fn view(&self, images: Vec<Image>) -> anyhow::Result<Value> {
+    async fn view(&self, images: Vec<Image>) -> anyhow::Result<Vec<Value>> {
         let mut out = Vec::with_capacity(images.len());
         for i in images {
             out.push(json!({
                 "id": i.id,
                 "name": i.name,
                 "caption": i.caption,
+                "folder": i.folder,
                 "sent_at": i.sent_at,
                 "thumb": self.get_url(&i.thumb_key).await?,
                 "full": self.get_url(&i.s3_key).await?,
             }));
         }
-        Ok(json!({ "images": out }))
+        Ok(out)
+    }
+
+    async fn check_folder(&self, id: &str) -> Api<()> {
+        if self.store.folders().await?.iter().any(|f| f.id == id) { Ok(()) } else { Err(NO_FOLDER) }
+    }
+
+    /// Creates a folder or changes one. The name of the general folder is fixed.
+    async fn save_folder(&self, id: String, e: FolderEdit) -> Api<()> {
+        let (name, text) = (e.name.trim(), e.text.trim());
+        if name.is_empty() || name.chars().count() > MAX_FOLDER_NAME || name.chars().any(char::is_control) {
+            return bad("El nombre de la carpeta debe tener entre 1 y 40 caracteres.");
+        }
+        check_length(text)?;
+        let folders = self.store.folders().await?;
+        if folders.iter().any(|f| f.id != id && f.name.to_lowercase() == name.to_lowercase()) {
+            return bad("Ya hay una carpeta con ese nombre.");
+        }
+        let name = if id == GENERAL { folders[0].name.clone() } else { name.into() };
+        self.store.save_folder(&Folder { id, name, text: text.into() }).await?;
+        Ok(())
     }
 
     /// Uploads land in incoming/, which expires after a day. Saving moves them out.
@@ -123,6 +146,15 @@ impl App {
     }
 }
 
+const NO_FOLDER: ApiError = ApiError::Bad(StatusCode::CONFLICT, "Esa carpeta ya no existe. Recarga la página.");
+
+fn check_length(text: &str) -> Api<()> {
+    if text.chars().count() > MAX_CAPTION {
+        return bad("El texto supera el límite de Instagram de 2200 caracteres.");
+    }
+    Ok(())
+}
+
 fn check_text(name: &str, caption: &str) -> Api<()> {
     if name.is_empty() || name.chars().count() > MAX_NAME {
         return bad("El nombre debe tener entre 1 y 200 caracteres.");
@@ -130,10 +162,7 @@ fn check_text(name: &str, caption: &str) -> Api<()> {
     if name.chars().any(char::is_control) {
         return bad("El nombre contiene caracteres no permitidos.");
     }
-    if caption.chars().count() > MAX_CAPTION {
-        return bad("El texto supera el límite de Instagram de 2200 caracteres.");
-    }
-    Ok(())
+    check_length(caption)
 }
 
 fn image_type(t: &str) -> bool {
@@ -195,20 +224,40 @@ async fn require_login(State(app): Ctx, headers: HeaderMap, req: Request, next: 
 }
 
 async fn queue(State(app): Ctx) -> Api {
-    Ok(Json(app.view(app.store.queue().await?).await?))
+    let mut folders = vec![];
+    for f in app.store.folders().await? {
+        let images = app.view(app.store.queue(&f.id).await?).await?;
+        folders.push(json!({ "id": f.id, "name": f.name, "text": f.text, "images": images }));
+    }
+    Ok(Json(json!({ "folders": folders })))
+}
+
+async fn history(State(app): Ctx) -> Api {
+    let images = app.view(app.store.history(HISTORY).await?).await?;
+    Ok(Json(json!({ "images": images })))
 }
 
 #[derive(Deserialize)]
-struct HistoryQuery {
-    before: Option<String>,
+struct FolderEdit {
+    name: String,
+    text: String,
 }
 
-async fn history(State(app): Ctx, Query(q): Query<HistoryQuery>) -> Api {
-    let images = app.store.history(q.before.as_deref(), HISTORY_PAGE).await?;
-    let more = images.len() == HISTORY_PAGE as usize;
-    let mut v = app.view(images).await?;
-    v["more"] = json!(more);
-    Ok(Json(v))
+async fn create_folder(State(app): Ctx, Json(e): Json<FolderEdit>) -> Api {
+    let id = Uuid::new_v4().to_string();
+    app.save_folder(id.clone(), e).await?;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn edit_folder(State(app): Ctx, Path(id): Path<String>, Json(e): Json<FolderEdit>) -> Api {
+    app.check_folder(&id).await?;
+    app.save_folder(id, e).await?;
+    Ok(Json(json!({})))
+}
+
+async fn remove_folder(State(app): Ctx, Path(id): Path<Uuid>) -> Api {
+    app.store.delete_folder(&id.to_string()).await?;
+    Ok(Json(json!({})))
 }
 
 #[derive(Deserialize)]
@@ -240,6 +289,7 @@ async fn start_upload(State(app): Ctx, Json(u): Json<UploadRequest>) -> Api {
 struct NewImage {
     id: Uuid,
     name: String,
+    folder: String,
     #[serde(default)]
     caption: String,
 }
@@ -247,6 +297,7 @@ struct NewImage {
 async fn create(State(app): Ctx, Json(n): Json<NewImage>) -> Api {
     let (name, caption) = (n.name.trim(), n.caption.trim());
     check_text(name, caption)?;
+    app.check_folder(&n.folder).await?;
     let incoming = format!("incoming/{}/image", n.id);
     let head = match app.s3.head_object().bucket(&app.bucket).key(&incoming).send().await {
         Ok(h) => h,
@@ -266,6 +317,7 @@ async fn create(State(app): Ctx, Json(n): Json<NewImage>) -> Api {
         s3_key: format!("images/{}", n.id),
         thumb_key: format!("thumbs/{}", n.id),
         content_type,
+        folder: n.folder,
         sent_at: None,
     };
     app.promote(&incoming, &img.s3_key, &img.content_type).await?;
@@ -278,12 +330,14 @@ async fn create(State(app): Ctx, Json(n): Json<NewImage>) -> Api {
 struct Edit {
     name: String,
     caption: String,
+    folder: String,
 }
 
 async fn edit(State(app): Ctx, Path(id): Path<Uuid>, Json(e): Json<Edit>) -> Api {
     let (name, caption) = (e.name.trim(), e.caption.trim());
     check_text(name, caption)?;
-    if !app.store.edit(&id.to_string(), name, caption).await? {
+    app.check_folder(&e.folder).await?;
+    if !app.store.edit(&id.to_string(), name, caption, &e.folder).await? {
         return Err(GONE);
     }
     Ok(Json(json!({})))
@@ -334,6 +388,8 @@ async fn main() -> Result<(), lambda_http::Error> {
     let private = Router::new()
         .route("/api/queue", get(queue))
         .route("/api/history", get(history))
+        .route("/api/folders", post(create_folder))
+        .route("/api/folders/{id}", patch(edit_folder).delete(remove_folder))
         .route("/api/uploads", post(start_upload))
         .route("/api/images", post(create))
         .route("/api/images/{id}", patch(edit).delete(remove))
