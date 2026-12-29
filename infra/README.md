@@ -5,13 +5,23 @@ Every push to `main` that passes the tests is deployed by GitHub to `eu-north-1`
 | File | What it does | Who runs it |
 |---|---|---|
 | `infra/bootstrap.yaml` | GitHub's deploy role, the roles of the functions and the schedule, the package bucket | you, once, and again if permissions change |
+| `infra/setup.sh` | Guides you through the setup below | you, once |
 | `template.yaml` | Functions, table, image bucket, schedule, alerts, logs | GitHub |
 
 No AWS keys are stored: GitHub gets credentials that last an hour, for this repository's `main` only.
 
 ## Setup, once
 
-The `aws` commands go in **CloudShell**, the terminal in the AWS console, which is already signed in as you.
+A script takes you through all of it, checks each step and can be run again if you stop halfway. Open **CloudShell**,
+the terminal in the AWS console, as an administrator, and paste:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/rlbisbe/ig-queue/main/infra/setup.sh)
+```
+
+### The same by hand
+
+The `aws` commands go in CloudShell too, which is already signed in as you.
 
 1. **The bootstrap stack.** It expects the account to have GitHub as an identity provider already.
    If it doesn't, add `--parameter-overrides CreateGitHubProvider=yes` to the second command.
