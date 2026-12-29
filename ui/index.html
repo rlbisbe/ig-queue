@@ -91,13 +91,20 @@ textarea { min-height: 130px; resize: vertical; }
 [role=tab][aria-selected=true] { color: var(--color-accent); border-bottom-color: var(--color-accent); font-weight: 600; }
 
 /* Folders */
-.folder + .folder { margin-top: 2rem; }
+.folder { align-items: center; }
+.folder .folder-title { font-size: 1.1rem; font-weight: 600; }
+.folder .text { -webkit-line-clamp: 1; }
+.folder-title { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.next { display: block; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.no-image { width: 72px; height: 72px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-sm); }
+.back { min-height: 40px; margin: -.5rem 0 .25rem -.5rem; padding: .35rem .5rem; background: none; border-color: transparent; color: var(--color-accent); }
 .folder-header { display: flex; align-items: center; gap: .5rem; margin-bottom: .6rem; }
-.folder-header h2 { display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0; margin: 0; font-size: 1.2rem; line-height: 1.3; }
+.folder-header h2 { flex: 1; margin: 0; font-size: 1.2rem; line-height: 1.3; }
 .folder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-count { flex: none; padding: .05rem .5rem; border-radius: 999px; background: var(--color-border); color: var(--color-muted); font-size: .75rem; font-weight: 600; line-height: 1.5; }
 .button-inline { flex: none; min-height: 40px; padding: .35rem .8rem; font-size: .875rem; }
-.folder-text { margin: -.25rem 0 .75rem; color: var(--color-muted); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.default-text { display: flex; align-items: center; gap: .85rem; margin-top: 1.5rem; padding: .75rem .85rem; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+.default-text div { flex: 1; min-width: 0; }
 .folder-empty { margin: 0; padding: 1rem; border: 1px dashed var(--color-border-strong); border-radius: var(--radius); color: var(--color-muted); font-size: .9rem; text-align: center; }
 
 /* Image cards */
@@ -160,6 +167,10 @@ textarea { min-height: 130px; resize: vertical; }
     </div>
     <section id="panel" role="tabpanel" aria-labelledby="tab-queue">
       <div id="folders"></div>
+      <div id="default-text" class="default-text" hidden>
+        <div><span class="name">Texto por defecto</span><span class="text"></span></div>
+        <button class="button-inline" aria-label="Editar el texto por defecto">Editar</button>
+      </div>
       <ul id="list" class="list"></ul>
       <p id="empty" class="empty" hidden>Todavía no se ha enviado nada.</p>
     </section>
@@ -190,9 +201,7 @@ textarea { min-height: 130px; resize: vertical; }
     <h2 id="folder-title"></h2>
     <label for="folder-name">Nombre</label>
     <input id="folder-name" name="name" maxlength="40" required autocomplete="off">
-    <label for="folder-text">Texto por defecto</label>
-    <textarea id="folder-text" name="text"></textarea>
-    <div class="field-foot"><p class="hint"></p><div class="count"></div></div>
+    <p class="hint">Si la eliminas, sus imágenes pasan a General.</p>
     <div class="status error" role="alert" hidden></div>
     <div class="dialog-actions">
       <button type="button" class="button-danger-outline" id="folder-delete">Eliminar</button>
@@ -202,10 +211,24 @@ textarea { min-height: 130px; resize: vertical; }
   </form>
 </dialog>
 
+<dialog id="text-editor" class="app-dialog" aria-labelledby="text-title">
+  <form class="record-form">
+    <h2 id="text-title">Texto por defecto</h2>
+    <label for="text">Para las imágenes sin texto propio, en todas las carpetas</label>
+    <textarea id="text" name="text"></textarea>
+    <div class="field-foot"><div class="count"></div></div>
+    <div class="status error" role="alert" hidden></div>
+    <div class="dialog-actions">
+      <button type="button" id="text-close">Cerrar</button>
+      <button class="button-primary" id="text-save">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 const $ = (q) => document.querySelector(q);
 const MAX_BYTES = 20 * 1024 * 1024, MAX_CAPTION = 2200, GENERAL = 'general';
-let tab = 'queue', folders = [], current = null, target = null, loadId = 0;
+let tab = 'queue', folders = [], defaultText = '', current = null, target = null, loadId = 0;
 
 async function api(method, path, body) {
   let r;
@@ -231,6 +254,7 @@ function say(el, msg, error = true) {
 function showLogin() {
   $('#editor').close();
   $('#folder-editor').close();
+  $('#text-editor').close();
   $('#app').hidden = true;
   $('#login').hidden = false;
 }
@@ -257,9 +281,6 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
-// The text an image gets if it has none of its own.
-const defaultText = (id) => folders.find((f) => f.id === id)?.text || folders[0]?.text || '';
-
 function card(i) {
   const box = el('div');
   if (i.sent_at) {
@@ -267,25 +288,60 @@ function card(i) {
     box.append(el('span', { className: 'date', textContent: `${date} · ${i.folder}` }));
   }
   box.append(el('span', { className: 'name', textContent: i.name }));
-  const text = i.caption || (i.sent_at ? '' : defaultText(i.folder));
+  const text = i.caption || (i.sent_at ? '' : defaultText);
   box.append(el('span', { className: 'text', textContent: text || (i.sent_at ? 'Sin texto' : 'Añadir texto') }));
   if (text && !i.caption) box.append(el('span', { className: 'default-badge', textContent: 'Texto por defecto' }));
   const row = el('button', { className: 'row', onclick: () => openEditor(i) }, el('img', { src: i.thumb, alt: '', loading: 'lazy' }), box);
   return el('li', {}, row);
 }
 
-function section(f) {
+const badge = (n) => el('span', { className: 'folder-count', textContent: n, title: n === 1 ? '1 imagen' : `${n} imágenes` });
+
+// A folder in the queue: its name and the next image it will send.
+function folderCard(f) {
+  const next = f.images[0];
+  const box = el('div', {}, el('span', { className: 'folder-title' }, el('span', { className: 'folder-name', textContent: f.name }), badge(f.images.length)));
+  if (next) {
+    box.append(el('span', { className: 'next', textContent: 'Siguiente: ' + next.name }));
+    box.append(el('span', { className: 'text', textContent: next.caption || defaultText || 'Sin texto' }));
+  } else box.append(el('span', { className: 'text', textContent: 'No hay imágenes' }));
+  const thumb = next ? el('img', { src: next.thumb, alt: '' }) : el('span', { className: 'no-image' });
+  return el('li', {}, el('button', { className: 'row folder', onclick: () => enter(f.id) }, thumb, box));
+}
+
+// An open folder: everything in it.
+function folderView(f) {
   const n = f.images.length;
-  const s = el('section', { className: 'folder' },
+  return [
+    el('button', { className: 'back', textContent: '‹ Carpetas', onclick: leave }),
     el('div', { className: 'folder-header' },
-      el('h2', {},
-        el('span', { className: 'folder-name', textContent: f.name }),
-        el('span', { className: 'folder-count', textContent: n, title: n === 1 ? '1 imagen' : `${n} imágenes` })),
-      el('button', { className: 'button-inline', textContent: 'Editar', ariaLabel: `Editar ${f.name}`, onclick: () => openFolder(f) }),
-      el('button', { className: 'button-inline button-accent-outline add', textContent: '+ Imágenes', ariaLabel: `Añadir imágenes a ${f.name}`, disabled: uploading, onclick: () => { target = f.id; $('#files').click(); } })));
-  if (f.text) s.append(el('p', { className: 'folder-text', textContent: 'Por defecto: ' + f.text }));
-  s.append(n ? el('ul', { className: 'list' }, ...f.images.map(card)) : el('p', { className: 'folder-empty', textContent: 'No hay imágenes en esta carpeta.' }));
-  return s;
+      el('h2', { className: 'folder-title' }, el('span', { className: 'folder-name', textContent: f.name }), badge(n)),
+      ...(f.id === GENERAL ? [] : [el('button', { className: 'button-inline', textContent: 'Editar', ariaLabel: `Editar ${f.name}`, onclick: () => openFolder(f) })]),
+      el('button', { className: 'button-inline button-accent-outline add', textContent: '+ Imágenes', ariaLabel: `Añadir imágenes a ${f.name}`, disabled: uploading, onclick: () => { target = f.id; $('#files').click(); } })),
+    n ? el('ul', { className: 'list' }, ...f.images.map(card)) : el('p', { className: 'folder-empty', textContent: 'No hay imágenes en esta carpeta.' }),
+  ];
+}
+
+// The open folder is in the address, so the phone's back button closes it.
+const clearFolder = () => history.replaceState(null, '', location.pathname);
+function enter(id) {
+  history.pushState({ entered: true }, '', '#' + id);
+  render();
+  scrollTo(0, 0);
+}
+function leave() {
+  if (history.state?.entered) return history.back();
+  clearFolder();
+  render();
+}
+window.onpopstate = () => { if (tab === 'queue') render(); };
+
+function render() {
+  const open = folders.find((f) => '#' + f.id === location.hash);
+  if (!open && location.hash) clearFolder();
+  $('#new-folder').hidden = $('#default-text').hidden = !!open;
+  $('#default-text .text').textContent = defaultText || 'Sin escribir. Se usa en las imágenes sin texto propio.';
+  $('#folders').replaceChildren(...(open ? folderView(open) : [el('ul', { className: 'list' }, ...folders.map(folderCard))]));
 }
 
 const pending = () => folders.flatMap((f) => f.images);
@@ -303,25 +359,26 @@ async function load(ready = () => true) {
       return;
     }
     folders = data.folders;
+    defaultText = data.text;
     if (ready() || attempt === 5) break;
     await new Promise((r) => setTimeout(r, 400));
     if (mine !== loadId) return;
   }
-  $('#folders').replaceChildren(...folders.map(section));
+  render();
 }
 
 async function select(name) {
   tab = name;
   for (const t of ['queue', 'history']) $('#tab-' + t).setAttribute('aria-selected', t === name);
   $('#panel').setAttribute('aria-labelledby', 'tab-' + name);
-  $('#new-folder').hidden = name !== 'queue';
+  $('#new-folder').hidden = $('#default-text').hidden = true;
   $('#folders').replaceChildren();
   $('#list').replaceChildren();
   $('#empty').hidden = true;
   try { await load(); } catch (x) { say($('#status'), x.message); }
 }
-$('#tab-queue').onclick = () => { say($('#status'), ''); select('queue'); };
-$('#tab-history').onclick = () => { say($('#status'), ''); select('history'); };
+$('#tab-queue').onclick = () => { say($('#status'), ''); clearFolder(); select('queue'); };
+$('#tab-history').onclick = () => { say($('#status'), ''); clearFolder(); select('history'); };
 
 // Uploading
 let uploading = false;
@@ -394,7 +451,7 @@ $('#files').onchange = async (e) => {
 window.onbeforeunload = (e) => { if (uploading) e.preventDefault(); };
 
 // Editing
-const form = $('#editor form'), folderForm = $('#folder-editor form');
+const form = $('#editor form'), folderForm = $('#folder-editor form'), textForm = $('#text-editor form');
 
 function count(f, field) {
   const n = [...field.value].length, c = f.querySelector('.count');
@@ -402,7 +459,7 @@ function count(f, field) {
   c.classList.toggle('count-over', n > MAX_CAPTION);
 }
 form.caption.oninput = () => count(form, form.caption);
-folderForm.elements.text.oninput = () => count(folderForm, folderForm.elements.text);
+textForm.elements.text.oninput = () => count(textForm, textForm.elements.text);
 
 // Deleting takes two taps.
 function disarm(b) { b.textContent = 'Eliminar'; delete b.dataset.armed; }
@@ -411,13 +468,6 @@ function confirmed(b) {
   b.dataset.armed = '1';
   b.textContent = '¿Seguro?';
 }
-
-function showDefault() {
-  const text = current.sent_at ? '' : defaultText(form.elements.folder.value);
-  form.caption.placeholder = text;
-  form.querySelector('.hint').textContent = text ? 'Si lo dejas vacío, se envía el texto por defecto.' : '';
-}
-form.elements.folder.onchange = showDefault;
 
 function openEditor(i) {
   current = i;
@@ -431,7 +481,8 @@ function openEditor(i) {
   $('#save').hidden = $('#delete').hidden = sent;
   say(form.querySelector('.status'), '');
   disarm($('#delete'));
-  showDefault();
+  form.caption.placeholder = sent ? '' : defaultText;
+  form.querySelector('.hint').textContent = !sent && defaultText ? 'Si lo dejas vacío, se envía el texto por defecto.' : '';
   count(form, form.caption);
   $('#editor').showModal();
 }
@@ -470,19 +521,11 @@ let folder = null;
 
 function openFolder(f) {
   folder = f;
-  const general = f?.id === GENERAL;
   $('#folder-title').textContent = f ? 'Editar carpeta' : 'Nueva carpeta';
   folderForm.elements.name.value = f?.name || '';
-  folderForm.elements.name.readOnly = general;
-  folderForm.elements.text.value = f?.text || '';
-  folderForm.elements.text.placeholder = general ? '' : folders[0]?.text || '';
-  folderForm.querySelector('.hint').textContent = general
-    ? 'Para las imágenes sin texto propio, en cualquier carpeta que no tenga el suyo.'
-    : 'Para las imágenes de esta carpeta sin texto propio.' + (f ? ' Si eliminas la carpeta, sus imágenes pasan a General.' : '');
-  $('#folder-delete').hidden = !f || general;
+  folderForm.querySelector('.hint').hidden = $('#folder-delete').hidden = !f;
   say(folderForm.querySelector('.status'), '');
   disarm($('#folder-delete'));
-  count(folderForm, folderForm.elements.text);
   $('#folder-editor').showModal();
 }
 $('#new-folder').onclick = () => openFolder(null);
@@ -490,16 +533,30 @@ $('#folder-close').onclick = () => $('#folder-editor').close();
 
 folderForm.onsubmit = (e) => {
   e.preventDefault();
-  const id = folder?.id, name = folderForm.elements.name.value.trim(), text = folderForm.elements.text.value.trim();
+  const id = folder?.id, name = folderForm.elements.name.value.trim();
   change($('#folder-editor'),
-    () => (id ? api('PATCH', 'folders/' + id, { name, text }) : api('POST', 'folders', { name, text })),
-    (made) => folders.some((f) => f.id === (id || made.id) && f.name === name && f.text === text));
+    () => (id ? api('PATCH', 'folders/' + id, { name }) : api('POST', 'folders', { name })),
+    (made) => folders.some((f) => f.id === (id || made.id) && f.name === name));
 };
 $('#folder-delete').onclick = (e) => {
   if (!confirmed(e.target)) return;
   const { id, images } = folder;
   change($('#folder-editor'), () => api('DELETE', 'folders/' + id),
     () => !folders.some((f) => f.id === id) && images.every((i) => folders[0].images.some((g) => g.id === i.id)));
+};
+
+// Default text
+$('#default-text button').onclick = () => {
+  textForm.elements.text.value = defaultText;
+  say(textForm.querySelector('.status'), '');
+  count(textForm, textForm.elements.text);
+  $('#text-editor').showModal();
+};
+$('#text-close').onclick = () => $('#text-editor').close();
+textForm.onsubmit = (e) => {
+  e.preventDefault();
+  const text = textForm.elements.text.value.trim();
+  change($('#text-editor'), () => api('PUT', 'text', { text }), () => defaultText === text);
 };
 
 async function start() {

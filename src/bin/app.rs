@@ -10,13 +10,13 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
 use chrono::Utc;
 use ig_queue::{
     config,
     session::{self, Sessions},
-    store::{Folder, GENERAL, Image, Store},
+    store::{Folder, Image, Store},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -114,19 +114,16 @@ impl App {
         if self.store.folders().await?.iter().any(|f| f.id == id) { Ok(()) } else { Err(NO_FOLDER) }
     }
 
-    /// Creates a folder or changes one. The name of the general folder is fixed.
+    /// Creates a folder or renames one.
     async fn save_folder(&self, id: String, e: FolderEdit) -> Api<()> {
-        let (name, text) = (e.name.trim(), e.text.trim());
+        let name = e.name.trim();
         if name.is_empty() || name.chars().count() > MAX_FOLDER_NAME || name.chars().any(char::is_control) {
             return bad("El nombre de la carpeta debe tener entre 1 y 40 caracteres.");
         }
-        check_length(text)?;
-        let folders = self.store.folders().await?;
-        if folders.iter().any(|f| f.id != id && f.name.to_lowercase() == name.to_lowercase()) {
+        if self.store.folders().await?.iter().any(|f| f.id != id && f.name.to_lowercase() == name.to_lowercase()) {
             return bad("Ya hay una carpeta con ese nombre.");
         }
-        let name = if id == GENERAL { folders[0].name.clone() } else { name.into() };
-        self.store.save_folder(&Folder { id, name, text: text.into() }).await?;
+        self.store.save_folder(&Folder { id, name: name.into() }).await?;
         Ok(())
     }
 
@@ -227,9 +224,9 @@ async fn queue(State(app): Ctx) -> Api {
     let mut folders = vec![];
     for f in app.store.folders().await? {
         let images = app.view(app.store.queue(&f.id).await?).await?;
-        folders.push(json!({ "id": f.id, "name": f.name, "text": f.text, "images": images }));
+        folders.push(json!({ "id": f.id, "name": f.name, "images": images }));
     }
-    Ok(Json(json!({ "folders": folders })))
+    Ok(Json(json!({ "text": app.store.default_text().await?, "folders": folders })))
 }
 
 async fn history(State(app): Ctx) -> Api {
@@ -240,7 +237,6 @@ async fn history(State(app): Ctx) -> Api {
 #[derive(Deserialize)]
 struct FolderEdit {
     name: String,
-    text: String,
 }
 
 async fn create_folder(State(app): Ctx, Json(e): Json<FolderEdit>) -> Api {
@@ -249,9 +245,22 @@ async fn create_folder(State(app): Ctx, Json(e): Json<FolderEdit>) -> Api {
     Ok(Json(json!({ "id": id })))
 }
 
-async fn edit_folder(State(app): Ctx, Path(id): Path<String>, Json(e): Json<FolderEdit>) -> Api {
+async fn edit_folder(State(app): Ctx, Path(id): Path<Uuid>, Json(e): Json<FolderEdit>) -> Api {
+    let id = id.to_string();
     app.check_folder(&id).await?;
     app.save_folder(id, e).await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct DefaultText {
+    text: String,
+}
+
+async fn edit_text(State(app): Ctx, Json(e): Json<DefaultText>) -> Api {
+    let text = e.text.trim();
+    check_length(text)?;
+    app.store.save_default_text(text).await?;
     Ok(Json(json!({})))
 }
 
@@ -388,6 +397,7 @@ async fn main() -> Result<(), lambda_http::Error> {
     let private = Router::new()
         .route("/api/queue", get(queue))
         .route("/api/history", get(history))
+        .route("/api/text", put(edit_text))
         .route("/api/folders", post(create_folder))
         .route("/api/folders/{id}", patch(edit_folder).delete(remove_folder))
         .route("/api/uploads", post(start_upload))

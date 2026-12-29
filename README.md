@@ -18,7 +18,7 @@ Verify a domain you own in SES (DKIM) and set the `EMAIL_FROM` secret to an addr
 ## Behaviour
 
 - Every image is in one folder. General is always there; the others can be created, renamed and deleted. Deleting one moves its images to General.
-- An image without text of its own is sent with the default text of its folder, or with General's if the folder has none.
+- An image without text of its own is sent with the default text, which is the same for all folders.
 - An empty folder sends nothing. If all of them are empty, one email says so.
 - Names sort by number: `2.jpg` goes before `10.jpg`. Case is ignored.
 - The next image is worked out on every run. A new `003.jpg` goes next even if `010.jpg` was already sent.

@@ -1,10 +1,10 @@
-//! DynamoDB access. One table, three kinds of item:
+//! DynamoDB access. One table, four kinds of item:
 //!
 //! - images: `id` is a UUID. `status` and `sort` feed the `by-status` index.
 //!   Pending images have the status `PENDING#<folder>` and sort by name.
 //!   Sent images sort by the time they were sent.
-//! - folders: `id` is `folder#<id>` and the status is `FOLDER`. `caption` is the default text.
-//!   The general folder always exists; it has an item only once its text has been changed.
+//! - folders: `id` is `folder#<id>` and the status is `FOLDER`. The general one always exists and has no item.
+//! - the default text: one item with the status `DEFAULT_TEXT`, once it has been written.
 //! - daily locks: `id` is `run#YYYY-MM-DD#<folder>`. They have no `status`, so they stay out of the index.
 
 use crate::sort_key;
@@ -20,6 +20,7 @@ const INDEX: &str = "by-status";
 const PENDING: &str = "PENDING#";
 const FOLDER: &str = "FOLDER";
 const FOLDER_KEY: &str = "folder#";
+const DEFAULT_TEXT: &str = "DEFAULT_TEXT";
 /// The folder for images that aren't in any other. It can't be renamed or deleted.
 pub const GENERAL: &str = "general";
 const GENERAL_NAME: &str = "General";
@@ -44,13 +45,6 @@ pub struct Image {
 pub struct Folder {
     pub id: String,
     pub name: String,
-    /// For the images of the folder that have no text of their own.
-    pub text: String,
-}
-
-/// The text to post: the image's own, or its folder's, or the general one.
-pub fn text_of<'a>(img: &'a Image, folder: &'a Folder, general: &'a Folder) -> &'a str {
-    [&img.caption, &folder.text, &general.text].into_iter().find(|t| !t.is_empty()).map_or("", |t| t)
 }
 
 #[derive(Clone)]
@@ -134,30 +128,41 @@ impl Store {
 
     /// All folders by name, with the general one first.
     pub async fn folders(&self) -> Result<Vec<Folder>> {
-        let mut general = Folder { id: GENERAL.into(), name: GENERAL_NAME.into(), text: String::new() };
-        let mut out = vec![];
+        let mut out = vec![Folder { id: GENERAL.into(), name: GENERAL_NAME.into() }];
         for item in self.list(FOLDER).await? {
             let id = get(&item, "id")?;
             let id = id.strip_prefix(FOLDER_KEY).context("folder with a bad id")?.to_string();
-            let text = get(&item, "caption")?;
-            if id == GENERAL {
-                general.text = text;
-            } else {
-                out.push(Folder { id, name: get(&item, "name")?, text });
-            }
+            out.push(Folder { id, name: get(&item, "name")? });
         }
-        out.insert(0, general);
         Ok(out)
     }
 
-    /// Creates a folder, or replaces its name and default text.
+    /// The text for images that have none of their own. Empty if it was never written.
+    pub async fn default_text(&self) -> Result<String> {
+        self.list(DEFAULT_TEXT).await?.first().map_or(Ok(String::new()), |i| get(i, "caption"))
+    }
+
+    pub async fn save_default_text(&self, text: &str) -> Result<()> {
+        self.db
+            .put_item()
+            .table_name(&self.table)
+            .item("id", s("default-text"))
+            .item("caption", s(text))
+            .item("status", s(DEFAULT_TEXT))
+            .item("sort", s("-"))
+            .send()
+            .await
+            .context("saving the default text")?;
+        Ok(())
+    }
+
+    /// Creates a folder, or renames it.
     pub async fn save_folder(&self, f: &Folder) -> Result<()> {
         self.db
             .put_item()
             .table_name(&self.table)
             .item("id", s(format!("{FOLDER_KEY}{}", f.id)))
             .item("name", s(&f.name))
-            .item("caption", s(&f.text))
             .item("status", s(FOLDER))
             .item("sort", s(sort_key::pending(&f.name, &f.id)))
             .send()
@@ -401,29 +406,5 @@ impl Store {
             .await
             .context("releasing the daily lock")?;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn own_text_then_folder_then_general() {
-        let folder = |text: &str| Folder { id: "x".into(), name: "X".into(), text: text.into() };
-        let img = |caption: &str| Image {
-            id: "1".into(),
-            name: "1.jpg".into(),
-            caption: caption.into(),
-            s3_key: String::new(),
-            thumb_key: String::new(),
-            content_type: "image/jpeg".into(),
-            folder: "x".into(),
-            sent_at: None,
-        };
-        assert_eq!(text_of(&img("own"), &folder("folder"), &folder("general")), "own");
-        assert_eq!(text_of(&img(""), &folder("folder"), &folder("general")), "folder");
-        assert_eq!(text_of(&img(""), &folder(""), &folder("general")), "general");
-        assert_eq!(text_of(&img(""), &folder(""), &folder("")), "");
     }
 }
