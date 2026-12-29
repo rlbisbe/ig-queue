@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Instagram queue</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f6f5, #121615);
+  --surface: light-dark(#ffffff, #1c2220);
+  --ink: light-dark(#17211e, #e8eeeb);
+  --muted: light-dark(#586762, #9aa9a3);
+  --line: light-dark(#d9e0dd, #303936);
+  --accent: light-dark(#0b6b55, #6cd0b4);
+  --on-accent: light-dark(#ffffff, #0c1f19);
+  --danger: light-dark(#b3261e, #ff9d94);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+button, input, textarea { font: inherit; color: inherit; }
+button { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.danger { color: var(--danger); }
+.link { border: 0; background: none; color: var(--muted); padding: 0 8px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+input, textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+textarea { min-height: 130px; resize: vertical; }
+label { display: block; font-size: 14px; color: var(--muted); }
+label > * { margin-top: 4px; font-size: 16px; color: var(--ink); }
+
+#login { max-width: 340px; margin: 18vh auto 0; padding: 0 20px; display: grid; gap: 16px; }
+h1 { font-size: 22px; line-height: 1.2; margin: 0; }
+
+main { max-width: 720px; margin: 0 auto; padding: 0 16px calc(32px + env(safe-area-inset-bottom)); }
+header { position: sticky; top: 0; z-index: 1; background: var(--bg); display: flex; align-items: center; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+[role=tab] { border: 0; background: none; color: var(--muted); padding: 0 12px; }
+[role=tab][aria-selected=true] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -3px var(--accent); border-radius: 0; }
+#add { margin-left: auto; }
+
+.status { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); white-space: pre-line; }
+.status.error { color: var(--danger); }
+.empty { color: var(--muted); padding: 48px 0; text-align: center; }
+
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { border-bottom: 1px solid var(--line); }
+.row { display: grid; grid-template-columns: 72px 1fr; gap: 14px; align-items: center; width: 100%; padding: 12px 0; border: 0; border-radius: 0; background: none; text-align: left; }
+.row img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; background: var(--line); display: block; }
+.row div { min-width: 0; }
+.name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text { color: var(--muted); font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.date { color: var(--muted); font-size: 14px; }
+.more { display: block; margin: 20px auto; }
+
+dialog { width: min(560px, 100vw - 24px); max-height: calc(100dvh - 24px); padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / .55); }
+dialog form { display: grid; gap: 14px; }
+dialog img { width: 100%; max-height: 42dvh; object-fit: contain; border-radius: 6px; background: var(--bg); display: block; }
+.count { font-size: 14px; color: var(--muted); text-align: right; margin-top: 4px; }
+.actions { display: flex; gap: 8px; }
+.actions .danger { margin-right: auto; }
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <h1>Instagram queue</h1>
+  <input name="username" autocomplete="username" value="admin" hidden>
+  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="primary">Log in</button>
+  <div class="status error" role="alert" hidden></div>
+</form>
+
+<main id="app" hidden>
+  <header>
+    <div role="tablist" aria-label="Views">
+      <button role="tab" id="tab-queue" aria-controls="panel" aria-selected="true">Queue</button>
+      <button role="tab" id="tab-history" aria-controls="panel" aria-selected="false">History</button>
+    </div>
+    <button id="add" class="primary">Add images</button>
+    <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+  </header>
+  <div id="status" class="status" role="status" hidden></div>
+  <section id="panel" role="tabpanel" aria-labelledby="tab-queue">
+    <ul id="list" class="list"></ul>
+    <p id="empty" class="empty" hidden></p>
+    <button id="more" class="more" hidden>Show older</button>
+  </section>
+  <button id="logout" class="link">Log out</button>
+</main>
+
+<dialog id="editor" aria-label="Image details">
+  <form>
+    <img alt="">
+    <label>Name<input name="name" maxlength="200" required autocomplete="off"></label>
+    <label>Text<textarea name="caption"></textarea><div class="count"></div></label>
+    <div class="status error" role="alert" hidden></div>
+    <div class="actions">
+      <button type="button" class="danger" id="delete">Delete</button>
+      <button type="button" id="close">Close</button>
+      <button class="primary" id="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = (q) => document.querySelector(q);
+const MAX_BYTES = 20 * 1024 * 1024, MAX_CAPTION = 2200;
+let tab = 'queue', images = [], current = null, loadId = 0;
+
+async function api(method, path, body) {
+  let r;
+  try {
+    r = await fetch('api/' + path, {
+      method,
+      headers: body ? { 'content-type': 'application/json' } : {},
+      body: body && JSON.stringify(body),
+    });
+  } catch { throw new Error('No connection. Try again.'); }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== 'login') showLogin();
+  if (!r.ok) throw new Error(data.error || 'Something went wrong. Try again.');
+  return data;
+}
+
+function say(el, msg, error = true) {
+  el.textContent = msg || '';
+  el.hidden = !msg;
+  el.classList.toggle('error', error);
+}
+
+function showLogin() {
+  $('#editor').close();
+  $('#app').hidden = true;
+  $('#login').hidden = false;
+}
+
+$('#login').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button'), err = f.querySelector('.status');
+  btn.disabled = true;
+  say(err, '');
+  try {
+    await api('POST', 'login', { password: f.password.value });
+    f.password.value = '';
+    start();
+  } catch (x) { say(err, x.message); }
+  btn.disabled = false;
+};
+$('#logout').onclick = async () => {
+  try { await api('POST', 'logout'); showLogin(); } catch (x) { say($('#status'), x.message); }
+};
+
+function render() {
+  $('#list').replaceChildren(...images.map((i) => {
+    const li = document.createElement('li'), row = document.createElement('button');
+    row.className = 'row';
+    const img = Object.assign(document.createElement('img'), { src: i.thumb, alt: '', loading: 'lazy' });
+    const box = document.createElement('div');
+    const add = (cls, t) => box.append(Object.assign(document.createElement('span'), { className: cls, textContent: t }));
+    if (i.sent_at) {
+      add('date', new Date(i.sent_at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }));
+    }
+    add('name', i.name);
+    add('text', i.caption || (i.sent_at ? 'No text' : 'Add text'));
+    row.append(img, box);
+    row.onclick = () => openEditor(i);
+    li.append(row);
+    return li;
+  }));
+  $('#empty').hidden = images.length > 0;
+  $('#empty').textContent = tab === 'queue' ? 'The queue is empty. Add images to fill it.' : 'Nothing sent yet.';
+}
+
+// The list comes from an index that can lag a moment behind a change,
+// so after one we re-read until `ready` sees it.
+async function load(ready = () => true) {
+  const mine = ++loadId;
+  for (let attempt = 0; ; attempt++) {
+    const data = await api('GET', tab);
+    if (mine !== loadId) return;
+    images = data.images;
+    $('#more').hidden = !data.more;
+    if (ready(images) || attempt === 5) break;
+    await new Promise((r) => setTimeout(r, 400));
+    if (mine !== loadId) return;
+  }
+  render();
+}
+
+$('#more').onclick = async () => {
+  const mine = loadId;
+  try {
+    const data = await api('GET', 'history?before=' + encodeURIComponent(images.at(-1).sent_at));
+    if (mine !== loadId) return;
+    images = images.concat(data.images);
+    $('#more').hidden = !data.more;
+    render();
+  } catch (x) { say($('#status'), x.message); }
+};
+
+async function select(name) {
+  tab = name;
+  for (const t of ['queue', 'history']) $('#tab-' + t).setAttribute('aria-selected', t === name);
+  $('#panel').setAttribute('aria-labelledby', 'tab-' + name);
+  $('#add').hidden = name !== 'queue';
+  $('#list').replaceChildren();
+  $('#empty').hidden = $('#more').hidden = true;
+  try { await load(); } catch (x) { say($('#status'), x.message); }
+}
+$('#tab-queue').onclick = () => { say($('#status'), ''); select('queue'); };
+$('#tab-history').onclick = () => { say($('#status'), ''); select('history'); };
+
+// Uploading
+async function thumbnail(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 360 / Math.min(img.naturalWidth, img.naturalHeight), 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.8));
+    if (!blob) throw 0;
+    return blob;
+  } catch { throw new Error("this file can't be read as an image"); }
+  finally { URL.revokeObjectURL(url); }
+}
+
+async function put(url, body, type) {
+  let r;
+  try { r = await fetch(url, { method: 'PUT', body, headers: { 'content-type': type } }); }
+  catch { throw new Error('the upload was interrupted'); }
+  if (!r.ok) throw new Error('storage rejected the upload');
+}
+
+async function upload(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('use JPEG, PNG or WebP');
+  if (file.size > MAX_BYTES) throw new Error('it is over 20 MB');
+  const thumb = await thumbnail(file);
+  const u = await api('POST', 'uploads', { content_type: file.type, size: file.size, thumb_size: thumb.size });
+  await Promise.all([put(u.image_url, file, file.type), put(u.thumb_url, thumb, 'image/jpeg')]);
+  return (await api('POST', 'images', { id: u.id, name: file.name.slice(0, 200) })).id;
+}
+
+$('#add').onclick = () => $('#files').click();
+$('#files').onchange = async (e) => {
+  const files = [...e.target.files], done = [], failed = [];
+  e.target.value = '';
+  if (!files.length) return;
+  $('#add').disabled = true;
+  for (const [n, f] of files.entries()) {
+    say($('#status'), `Uploading ${n + 1} of ${files.length}: ${f.name}`, false);
+    try { done.push(await upload(f)); } catch (x) { failed.push(`${f.name}: ${x.message}`); }
+  }
+  say($('#status'), failed.length ? 'Not added:\n' + failed.join('\n') : '');
+  $('#add').disabled = false;
+  if (tab !== 'queue' || !done.length) return;
+  try {
+    await load((list) => done.every((id) => list.some((i) => i.id === id)));
+    const only = done.length === 1 && images.find((i) => i.id === done[0]);
+    if (only && !$('#editor').open) openEditor(only);
+  } catch (x) { say($('#status'), x.message); }
+};
+
+// Editing
+const form = $('#editor form'), formError = form.querySelector('.status');
+function count() {
+  const n = [...form.caption.value].length;
+  form.querySelector('.count').textContent = `${n} / ${MAX_CAPTION}`;
+  form.querySelector('.count').style.color = n > MAX_CAPTION ? 'var(--danger)' : '';
+}
+form.caption.oninput = count;
+
+function disarm() { $('#delete').textContent = 'Delete'; delete $('#delete').dataset.armed; }
+
+function openEditor(i) {
+  current = i;
+  form.querySelector('img').src = i.full;
+  form.elements.name.value = i.name;
+  form.caption.value = i.caption;
+  const sent = !!i.sent_at;
+  form.elements.name.readOnly = form.caption.readOnly = sent;
+  $('#save').hidden = $('#delete').hidden = sent;
+  say(formError, '');
+  disarm();
+  count();
+  $('#editor').showModal();
+}
+$('#close').onclick = () => $('#editor').close();
+$('#editor').onclose = () => { form.querySelector('img').removeAttribute('src'); };
+
+async function change(run, ready) {
+  $('#save').disabled = $('#delete').disabled = true;
+  try {
+    await run();
+    $('#editor').close();
+    await load(ready);
+  } catch (x) {
+    if ($('#editor').open) say(formError, x.message); else say($('#status'), x.message);
+  }
+  $('#save').disabled = $('#delete').disabled = false;
+}
+
+form.onsubmit = (e) => {
+  e.preventDefault();
+  const { id } = current, name = form.elements.name.value.trim(), caption = form.caption.value.trim();
+  change(
+    () => api('PATCH', 'images/' + id, { name, caption }),
+    (list) => list.some((i) => i.id === id && i.name === name && i.caption === caption),
+  );
+};
+$('#delete').onclick = () => {
+  if (!$('#delete').dataset.armed) {
+    $('#delete').dataset.armed = '1';
+    $('#delete').textContent = 'Tap again to delete';
+    return;
+  }
+  const { id } = current;
+  change(() => api('DELETE', 'images/' + id), (list) => !list.some((i) => i.id === id));
+};
+
+async function start() {
+  try {
+    images = [];
+    await api('GET', 'queue');
+    $('#login').hidden = true;
+    $('#app').hidden = false;
+    select('queue');
+  } catch (x) {
+    if ($('#login').hidden) { $('#app').hidden = false; say($('#status'), x.message); }
+  }
+}
+start();
+</script>
+</body>
+</html>

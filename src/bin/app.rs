@@ -1,0 +1,343 @@
+use anyhow::Context;
+use aws_config::BehaviorVersion;
+use aws_sdk_s3::{
+    presigning::PresigningConfig,
+    types::MetadataDirective,
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, patch, post},
+};
+use chrono::Utc;
+use ig_queue::{
+    config,
+    session::{self, Sessions},
+    store::{Image, Store},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use uuid::Uuid;
+
+const MAX_IMAGE_BYTES: i64 = 20 * 1024 * 1024;
+const MAX_THUMB_BYTES: i64 = 300 * 1024;
+const MAX_NAME: usize = 200;
+/// Instagram's own caption limit.
+const MAX_CAPTION: usize = 2200;
+const HISTORY_PAGE: i32 = 60;
+
+struct App {
+    store: Store,
+    s3: aws_sdk_s3::Client,
+    bucket: String,
+    sessions: Sessions,
+}
+
+type Ctx = State<Arc<App>>;
+
+enum ApiError {
+    Bad(StatusCode, &'static str),
+    Internal(anyhow::Error),
+}
+
+impl<E: Into<anyhow::Error>> From<E> for ApiError {
+    fn from(e: E) -> Self {
+        Self::Internal(e.into())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (code, msg) = match self {
+            Self::Bad(code, msg) => (code, msg),
+            Self::Internal(e) => {
+                tracing::error!("{e:#}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong. Check the logs.")
+            }
+        };
+        (code, Json(json!({ "error": msg }))).into_response()
+    }
+}
+
+type Api<T = Json<Value>> = Result<T, ApiError>;
+
+fn bad<T>(msg: &'static str) -> Api<T> {
+    Err(ApiError::Bad(StatusCode::BAD_REQUEST, msg))
+}
+
+const GONE: ApiError = ApiError::Bad(StatusCode::CONFLICT, "That image was already sent or deleted.");
+
+impl App {
+    async fn get_url(&self, key: &str) -> anyhow::Result<String> {
+        let ttl = PresigningConfig::expires_in(Duration::from_secs(3600))?;
+        Ok(self.s3.get_object().bucket(&self.bucket).key(key).presigned(ttl).await?.uri().to_string())
+    }
+
+    /// Type and length are part of the signature, so S3 rejects anything else.
+    async fn put_url(&self, key: &str, content_type: &str, size: i64) -> anyhow::Result<String> {
+        let ttl = PresigningConfig::expires_in(Duration::from_secs(900))?;
+        let req = self
+            .s3
+            .put_object()
+            .bucket(&self.bucket)
+            .key(key)
+            .content_type(content_type)
+            .content_length(size)
+            .presigned(ttl)
+            .await?;
+        Ok(req.uri().to_string())
+    }
+
+    async fn view(&self, images: Vec<Image>) -> anyhow::Result<Value> {
+        let mut out = Vec::with_capacity(images.len());
+        for i in images {
+            out.push(json!({
+                "id": i.id,
+                "name": i.name,
+                "caption": i.caption,
+                "sent_at": i.sent_at,
+                "thumb": self.get_url(&i.thumb_key).await?,
+                "full": self.get_url(&i.s3_key).await?,
+            }));
+        }
+        Ok(json!({ "images": out }))
+    }
+
+    /// Uploads land in incoming/, which expires after a day. Saving moves them out.
+    async fn promote(&self, from: &str, to: &str, content_type: &str) -> anyhow::Result<()> {
+        self.s3
+            .copy_object()
+            .bucket(&self.bucket)
+            .copy_source(format!("{}/{from}", self.bucket))
+            .key(to)
+            .metadata_directive(MetadataDirective::Replace)
+            .content_type(content_type)
+            .send()
+            .await
+            .with_context(|| format!("copying {from}"))?;
+        Ok(())
+    }
+}
+
+fn check_text(name: &str, caption: &str) -> Api<()> {
+    if name.is_empty() || name.chars().count() > MAX_NAME {
+        return bad("The name must have between 1 and 200 characters.");
+    }
+    if name.chars().any(char::is_control) {
+        return bad("The name has characters that aren't allowed.");
+    }
+    if caption.chars().count() > MAX_CAPTION {
+        return bad("The text is over Instagram's limit of 2,200 characters.");
+    }
+    Ok(())
+}
+
+fn image_type(t: &str) -> bool {
+    matches!(t, "image/jpeg" | "image/png" | "image/webp")
+}
+
+async fn index() -> impl IntoResponse {
+    let headers = [
+        (header::CACHE_CONTROL, "no-cache"),
+        (header::X_FRAME_OPTIONS, "DENY"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ];
+    (headers, Html(include_str!("../../ui/index.html")))
+}
+
+#[derive(Deserialize)]
+struct Login {
+    password: String,
+}
+
+fn cookie(value: &str, max_age: i64) -> [(header::HeaderName, String); 1] {
+    let c = format!("{}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict", session::COOKIE);
+    [(header::SET_COOKIE, c)]
+}
+
+async fn login(State(app): Ctx, Json(body): Json<Login>) -> Response {
+    if app.sessions.password_ok(&body.password) {
+        let token = app.sessions.issue(Utc::now().timestamp());
+        return (cookie(&token, session::TTL_SECS), Json(json!({}))).into_response();
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    ApiError::Bad(StatusCode::UNAUTHORIZED, "Wrong password.").into_response()
+}
+
+async fn logout() -> impl IntoResponse {
+    (cookie("", 0), Json(json!({})))
+}
+
+async fn require_login(State(app): Ctx, headers: HeaderMap, req: Request, next: Next) -> Response {
+    let now = Utc::now().timestamp();
+    let ok = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|c| c.trim().split_once('='))
+        .any(|(k, v)| k == session::COOKIE && app.sessions.valid(v, now));
+    if ok {
+        next.run(req).await
+    } else {
+        ApiError::Bad(StatusCode::UNAUTHORIZED, "Log in first.").into_response()
+    }
+}
+
+async fn queue(State(app): Ctx) -> Api {
+    Ok(Json(app.view(app.store.queue().await?).await?))
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    before: Option<String>,
+}
+
+async fn history(State(app): Ctx, Query(q): Query<HistoryQuery>) -> Api {
+    let images = app.store.history(q.before.as_deref(), HISTORY_PAGE).await?;
+    let more = images.len() == HISTORY_PAGE as usize;
+    let mut v = app.view(images).await?;
+    v["more"] = json!(more);
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct UploadRequest {
+    content_type: String,
+    size: i64,
+    thumb_size: i64,
+}
+
+async fn start_upload(State(app): Ctx, Json(u): Json<UploadRequest>) -> Api {
+    if !image_type(&u.content_type) {
+        return bad("Use JPEG, PNG or WebP images.");
+    }
+    if !(1..=MAX_IMAGE_BYTES).contains(&u.size) {
+        return bad("Images can be up to 20 MB.");
+    }
+    if !(1..=MAX_THUMB_BYTES).contains(&u.thumb_size) {
+        return bad("The preview is too large.");
+    }
+    let id = Uuid::new_v4();
+    Ok(Json(json!({
+        "id": id,
+        "image_url": app.put_url(&format!("incoming/{id}/image"), &u.content_type, u.size).await?,
+        "thumb_url": app.put_url(&format!("incoming/{id}/thumb"), "image/jpeg", u.thumb_size).await?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct NewImage {
+    id: Uuid,
+    name: String,
+    #[serde(default)]
+    caption: String,
+}
+
+async fn create(State(app): Ctx, Json(n): Json<NewImage>) -> Api {
+    let (name, caption) = (n.name.trim(), n.caption.trim());
+    check_text(name, caption)?;
+    let incoming = format!("incoming/{}/image", n.id);
+    let head = match app.s3.head_object().bucket(&app.bucket).key(&incoming).send().await {
+        Ok(h) => h,
+        Err(e) if e.as_service_error().is_some_and(|e| e.is_not_found()) => {
+            return bad("The upload didn't finish. Try again.");
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let content_type = head.content_type().unwrap_or_default().to_string();
+    if !image_type(&content_type) {
+        return bad("Use JPEG, PNG or WebP images.");
+    }
+    let img = Image {
+        id: n.id.to_string(),
+        name: name.into(),
+        caption: caption.into(),
+        s3_key: format!("images/{}", n.id),
+        thumb_key: format!("thumbs/{}", n.id),
+        content_type,
+        sent_at: None,
+    };
+    app.promote(&incoming, &img.s3_key, &img.content_type).await?;
+    app.promote(&format!("incoming/{}/thumb", n.id), &img.thumb_key, "image/jpeg").await?;
+    app.store.add(&img, Utc::now()).await?;
+    Ok(Json(json!({ "id": img.id })))
+}
+
+#[derive(Deserialize)]
+struct Edit {
+    name: String,
+    caption: String,
+}
+
+async fn edit(State(app): Ctx, Path(id): Path<Uuid>, Json(e): Json<Edit>) -> Api {
+    let (name, caption) = (e.name.trim(), e.caption.trim());
+    check_text(name, caption)?;
+    if !app.store.edit(&id.to_string(), name, caption).await? {
+        return Err(GONE);
+    }
+    Ok(Json(json!({})))
+}
+
+async fn remove(State(app): Ctx, Path(id): Path<Uuid>) -> Api {
+    let img = app.store.delete(&id.to_string()).await?.ok_or(GONE)?;
+    for key in [&img.s3_key, &img.thumb_key] {
+        // The image is already out of the queue. A leftover file is not worth an error.
+        if let Err(e) = app.s3.delete_object().bucket(&app.bucket).key(key).send().await {
+            tracing::warn!("could not delete {key}: {e:?}");
+        }
+    }
+    Ok(Json(json!({})))
+}
+
+#[tokio::main]
+async fn main() -> Result<(), lambda_http::Error> {
+    config::init_tracing();
+    let aws = aws_config::load_defaults(BehaviorVersion::latest()).await;
+    let password = aws_sdk_ssm::Client::new(&aws)
+        .get_parameter()
+        .name(config::var("PASSWORD_PARAM")?)
+        .with_decryption(true)
+        .send()
+        .await
+        .context("reading the password from SSM")?
+        .parameter
+        .and_then(|p| p.value)
+        .context("the password parameter is empty")?;
+    if password.len() < 16 {
+        return Err("the password must have at least 16 characters".into());
+    }
+
+    // Browsers don't send the SDK's default checksum headers with a presigned PUT.
+    let s3_config = aws_sdk_s3::config::Builder::from(&aws)
+        .request_checksum_calculation(aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired)
+        .force_path_style(std::env::var("S3_PATH_STYLE").is_ok())
+        .build();
+
+    let app = Arc::new(App {
+        store: Store::new(aws_sdk_dynamodb::Client::new(&aws), config::var("TABLE")?),
+        s3: aws_sdk_s3::Client::from_conf(s3_config),
+        bucket: config::var("BUCKET")?,
+        sessions: Sessions::new(&password),
+    });
+
+    let private = Router::new()
+        .route("/api/queue", get(queue))
+        .route("/api/history", get(history))
+        .route("/api/uploads", post(start_upload))
+        .route("/api/images", post(create))
+        .route("/api/images/{id}", patch(edit).delete(remove))
+        .layer(middleware::from_fn_with_state(app.clone(), require_login));
+    let router = Router::new()
+        .route("/", get(index))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .merge(private)
+        .with_state(app);
+    lambda_http::run(router).await
+}

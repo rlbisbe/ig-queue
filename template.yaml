@@ -1,0 +1,159 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Emails one queued image a day, ready to post on Instagram
+
+Parameters:
+  EmailTo:
+    Type: String
+    Description: Address that receives the daily image and any failure alerts
+  EmailFrom:
+    Type: String
+    Default: ""
+    Description: Sender address on a domain already verified in SES. Empty means send from EmailTo.
+  PostTime:
+    Type: String
+    Default: "0 9 * * ? *"
+    Description: EventBridge cron fields, in the time zone below
+  TimeZone:
+    Type: String
+    Default: Europe/Madrid
+  PasswordParam:
+    Type: String
+    Default: /ig-queue/password
+    AllowedPattern: "/.+"
+    Description: SSM SecureString holding the login password. Create it before deploying.
+
+Globals:
+  Function:
+    Runtime: provided.al2023
+    Handler: bootstrap
+    Architectures: [arm64]
+    Environment:
+      Variables:
+        TABLE: !Ref Table
+        BUCKET: !Ref Bucket
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+        - { AttributeName: status, AttributeType: S }
+        - { AttributeName: sort, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: by-status
+          KeySchema:
+            - { AttributeName: status, KeyType: HASH }
+            - { AttributeName: sort, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      # Any origin is fine: a write still needs a URL signed by the app.
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: ["*"]
+            AllowedMethods: [PUT]
+            AllowedHeaders: [content-type]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: unfinished-uploads
+            Status: Enabled
+            Prefix: incoming/
+            ExpirationInDays: 1
+
+  EmailIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: !Ref EmailTo
+
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref EmailTo }
+
+  SenderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: target/lambda/sender/
+      MemorySize: 512
+      # Keep below LEASE_SECS in src/sender.rs
+      Timeout: 60
+      Environment:
+        Variables:
+          EMAIL_TO: !Ref EmailTo
+          EMAIL_FROM: !Ref EmailFrom
+          TIMEZONE: !Ref TimeZone
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - S3ReadPolicy: { BucketName: !Ref Bucket }
+        - Statement:
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*
+      # Two retries, then an alert through SNS, which works even if SES is the problem.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure: { Type: SNS, Destination: !Ref Alerts }
+      Events:
+        Daily:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: !Sub cron(${PostTime})
+            ScheduleExpressionTimezone: !Ref TimeZone
+
+  SenderLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${SenderFunction}
+      RetentionInDays: 30
+
+  AppFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: target/lambda/app/
+      MemorySize: 256
+      Timeout: 20
+      Environment:
+        Variables:
+          PASSWORD_PARAM: !Ref PasswordParam
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref Table }
+        - S3CrudPolicy: { BucketName: !Ref Bucket }
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PasswordParam}
+      FunctionUrlConfig:
+        AuthType: NONE
+
+  AppLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AppFunction}
+      RetentionInDays: 30
+
+Outputs:
+  AppUrl:
+    Value: !GetAtt AppFunctionUrl.FunctionUrl
+  SenderFunctionName:
+    Value: !Ref SenderFunction
