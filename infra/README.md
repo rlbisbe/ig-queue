@@ -63,8 +63,12 @@ The `aws` commands go in **CloudShell**, the terminal in the AWS console, which 
   aws lambda invoke --region eu-north-1 --function-name ig-queue-sender --cli-binary-format raw-in-base64-out --payload '{"force": true}' /dev/stdout
   ```
 
-- **Change the password:** repeat step 2 with `--overwrite`, then change any setting of the function or wait for
-  Lambda to recycle it. It logs everyone out.
+- **Change the password:** repeat step 2 with `--overwrite`, then make the function read it again. It logs everyone out.
+
+  ```bash
+  aws lambda update-function-configuration --region eu-north-1 --function-name ig-queue-app --description "Password changed $(date +%F)" --query LastUpdateStatus
+  ```
+
 - **Logs:** `aws logs tail /aws/lambda/ig-queue-sender --region eu-north-1 --since 1d`, or `ig-queue-app`.
 - **Change permissions:** edit `bootstrap.yaml` and run step 1 again.
 
