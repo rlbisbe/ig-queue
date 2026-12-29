@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Emails one queued image a day, ready to post on Instagram
+Description: ig-queue. Emails one queued image a day. Deployed by GitHub Actions; needs infra/bootstrap.yaml first.
 
 Parameters:
   EmailTo:
@@ -93,6 +93,8 @@ Resources:
   SenderFunction:
     Type: AWS::Serverless::Function
     Properties:
+      FunctionName: ig-queue-sender
+      Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ig-queue-sender
       CodeUri: target/lambda/sender/
       MemorySize: 512
       # Keep below LEASE_SECS in src/sender.rs
@@ -102,13 +104,6 @@ Resources:
           EMAIL_TO: !Ref EmailTo
           EMAIL_FROM: !Ref EmailFrom
           TIMEZONE: !Ref TimeZone
-      Policies:
-        - DynamoDBCrudPolicy: { TableName: !Ref Table }
-        - S3ReadPolicy: { BucketName: !Ref Bucket }
-        - Statement:
-            - Effect: Allow
-              Action: ses:SendEmail
-              Resource: !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*
       # Two retries, then an alert through SNS, which works even if SES is the problem.
       EventInvokeConfig:
         MaximumRetryAttempts: 2
@@ -118,6 +113,8 @@ Resources:
         Daily:
           Type: ScheduleV2
           Properties:
+            Name: ig-queue-daily
+            RoleArn: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ig-queue-schedule
             ScheduleExpression: !Sub cron(${PostTime})
             ScheduleExpressionTimezone: !Ref TimeZone
 
@@ -130,19 +127,14 @@ Resources:
   AppFunction:
     Type: AWS::Serverless::Function
     Properties:
+      FunctionName: ig-queue-app
+      Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ig-queue-app
       CodeUri: target/lambda/app/
       MemorySize: 256
       Timeout: 20
       Environment:
         Variables:
           PASSWORD_PARAM: !Ref PasswordParam
-      Policies:
-        - DynamoDBCrudPolicy: { TableName: !Ref Table }
-        - S3CrudPolicy: { BucketName: !Ref Bucket }
-        - Statement:
-            - Effect: Allow
-              Action: ssm:GetParameter
-              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PasswordParam}
       FunctionUrlConfig:
         AuthType: NONE
 
@@ -155,5 +147,3 @@ Resources:
 Outputs:
   AppUrl:
     Value: !GetAtt AppFunctionUrl.FunctionUrl
-  SenderFunctionName:
-    Value: !Ref SenderFunction
