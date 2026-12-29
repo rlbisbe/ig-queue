@@ -5,102 +5,162 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Instagram queue</title>
+<meta name="theme-color" content="#8a5a3b">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
+/* Tokens, then one block per component. Buttons are neutral unless a class
+   gives them a role: primary, accent outline or danger outline. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f4f6f5, #121615);
-  --surface: light-dark(#ffffff, #1c2220);
-  --ink: light-dark(#17211e, #e8eeeb);
-  --muted: light-dark(#586762, #9aa9a3);
-  --line: light-dark(#d9e0dd, #303936);
-  --accent: light-dark(#0b6b55, #6cd0b4);
-  --on-accent: light-dark(#ffffff, #0c1f19);
-  --danger: light-dark(#b3261e, #ff9d94);
+  --color-bg: light-dark(#faf8f5, #1a1613);
+  --color-bg-sunken: light-dark(#f3efe9, #14110e);
+  --color-surface: light-dark(#ffffff, #25201b);
+  --color-surface-hover: light-dark(#fbf8f4, #2d2721);
+  --color-text: light-dark(#2b2620, #f0e9df);
+  --color-muted: light-dark(#746b5e, #b3a797);
+  --color-border: light-dark(#e8e1d6, #3a322a);
+  --color-border-strong: light-dark(#d6ccbd, #54493d);
+  --color-accent: light-dark(#8a5a3b, #dba67e);
+  --color-accent-hover: light-dark(#744a2f, #e8bd9b);
+  --color-accent-soft: light-dark(#f4ebe2, #3a2c21);
+  --color-accent-contrast: light-dark(#ffffff, #2b1a0f);
+  --color-danger: light-dark(#a33636, #f09a94);
+  --color-danger-soft: light-dark(#f9e5e5, #432424);
+  --radius: 12px;
+  --radius-sm: 8px;
+  --shadow-sm: 0 1px 2px rgba(43, 38, 32, .05);
+  --shadow-md: 0 2px 8px rgba(43, 38, 32, .07);
+  --shadow-lg: 0 12px 40px rgba(43, 38, 32, .22);
+  --focus-ring: 0 0 0 3px light-dark(rgba(138, 90, 59, .28), rgba(219, 166, 126, .45));
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+body { margin: 0; background: var(--color-bg); color: var(--color-text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
 button, input, textarea { font: inherit; color: inherit; }
-button { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; }
+h1 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -.01em; margin: 0; }
+/* The transparent outline shows up in high-contrast modes, which drop shadows. */
+:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+
+/* Header */
+.app-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1.25rem; padding: .6rem 1rem; background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
+.app-brand { display: inline-flex; align-items: center; gap: .5rem; font-weight: 700; font-size: 1.05rem; }
+.app-brand img { border-radius: 7px; display: block; }
+.app-main { max-width: 720px; margin: 0 auto; padding: .5rem 1rem calc(3rem + env(safe-area-inset-bottom)); }
+
+/* Buttons: neutral unless a class says otherwise */
+button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 44px; padding: .5rem 1rem; background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); font-size: .95rem; font-weight: 500; line-height: 1.2; cursor: pointer; transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s; }
+button:hover { background: var(--color-surface-hover); border-color: var(--color-muted); }
 button:disabled { opacity: .55; cursor: default; }
-.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
-.danger { color: var(--danger); }
-.link { border: 0; background: none; color: var(--muted); padding: 0 8px; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-input, textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.button-primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-contrast); font-weight: 600; }
+.button-primary:hover { background: var(--color-accent-hover); border-color: var(--color-accent-hover); }
+.button-accent-outline { color: var(--color-accent); border-color: var(--color-accent); }
+.button-accent-outline:hover { background: var(--color-accent-soft); border-color: var(--color-accent-hover); color: var(--color-accent-hover); }
+.button-danger-outline { color: var(--color-danger); border-color: var(--color-danger); }
+.button-danger-outline:hover { background: var(--color-danger-soft); border-color: var(--color-danger); }
+.app-logout { min-height: 36px; padding: .35rem .8rem; font-size: .9rem; color: var(--color-muted); }
+
+/* Forms */
+.record-form, .login-form { display: flex; flex-direction: column; gap: .35rem; background: var(--color-surface); }
+label { margin-top: .5rem; font-size: .85rem; font-weight: 500; color: var(--color-muted); }
+input, textarea { width: 100%; min-height: 44px; padding: .6rem .75rem; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); font-size: 1rem; transition: border-color .15s, box-shadow .15s; }
+input:focus, textarea:focus { outline: 2px solid transparent; border-color: var(--color-accent); box-shadow: var(--focus-ring); }
+input:read-only, textarea:read-only { background: var(--color-bg); }
 textarea { min-height: 130px; resize: vertical; }
-label { display: block; font-size: 14px; color: var(--muted); }
-label > * { margin-top: 4px; font-size: 16px; color: var(--ink); }
+.count { font-size: .8rem; color: var(--color-muted); text-align: right; font-variant-numeric: tabular-nums; }
+.count-over { color: var(--color-danger); font-weight: 600; }
+.status { margin: .75rem 0 0; padding: .6rem .85rem; border-radius: var(--radius-sm); background: var(--color-accent-soft); font-weight: 600; white-space: pre-line; overflow-wrap: anywhere; }
+.status.error { color: var(--color-danger); background: var(--color-danger-soft); }
 
-#login { max-width: 340px; margin: 18vh auto 0; padding: 0 20px; display: grid; gap: 16px; }
-h1 { font-size: 22px; line-height: 1.2; margin: 0; }
+/* Login */
+.login-screen { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.login-form { width: min(100%, 22rem); padding: 2rem 1.5rem 1.5rem; border: 1px solid var(--color-border); border-radius: var(--radius); box-shadow: var(--shadow-md); }
+.login-form h1 { text-align: center; margin: .5rem 0 .75rem; }
+.login-logo { display: block; margin: 0 auto; border-radius: 14px; }
+.login-form .button-primary { margin-top: .75rem; min-height: 48px; }
 
-main { max-width: 720px; margin: 0 auto; padding: 0 16px calc(32px + env(safe-area-inset-bottom)); }
-header { position: sticky; top: 0; z-index: 1; background: var(--bg); display: flex; align-items: center; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line); }
-[role=tab] { border: 0; background: none; color: var(--muted); padding: 0 12px; }
-[role=tab][aria-selected=true] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -3px var(--accent); border-radius: 0; }
-#add { margin-left: auto; }
+/* Tabs */
+.toolbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 61px; background: var(--color-bg); border-bottom: 1px solid var(--color-border); margin-bottom: 1.1rem; }
+.tab-list { display: flex; gap: .25rem; align-self: flex-end; margin-bottom: -1px; }
+[role=tab] { padding: .5rem .9rem; background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--color-muted); font-size: 1rem; transition: none; }
+[role=tab]:hover { color: var(--color-text); background: none; border-color: transparent; }
+[role=tab][aria-selected=true] { color: var(--color-accent); border-bottom-color: var(--color-accent); font-weight: 600; }
+.toolbar + .status { margin: 0 0 1.1rem; }
 
-.status { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); white-space: pre-line; }
-.status.error { color: var(--danger); }
-.empty { color: var(--muted); padding: 48px 0; text-align: center; }
-
-.list { list-style: none; margin: 0; padding: 0; }
-.list li { border-bottom: 1px solid var(--line); }
-.row { display: grid; grid-template-columns: 72px 1fr; gap: 14px; align-items: center; width: 100%; padding: 12px 0; border: 0; border-radius: 0; background: none; text-align: left; }
-.row img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; background: var(--line); display: block; }
+/* Image cards */
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; }
+.row { display: grid; grid-template-columns: 72px 1fr; gap: .85rem; width: 100%; padding: .75rem .85rem; border-color: var(--color-border); border-radius: var(--radius); box-shadow: var(--shadow-sm); font-weight: 400; line-height: 1.5; text-align: left; }
+.row:hover { border-color: var(--color-border-strong); box-shadow: var(--shadow-md); }
+.row:focus-visible { box-shadow: var(--focus-ring); }
+.row img { width: 72px; height: 72px; object-fit: cover; border-radius: var(--radius-sm); background: var(--color-bg-sunken); display: block; }
 .row div { min-width: 0; }
-.name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.text { color: var(--muted); font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.date { color: var(--muted); font-size: 14px; }
-.more { display: block; margin: 20px auto; }
+.name { display: block; font-size: 1rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text { color: var(--color-muted); font-size: .9rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.date { color: var(--color-muted); font-size: .8rem; }
+.empty { color: var(--color-muted); padding: 3rem 0; margin: 0; text-align: center; }
+.more { display: flex; margin: 1.25rem auto 0; }
 
-dialog { width: min(560px, 100vw - 24px); max-height: calc(100dvh - 24px); padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); }
-dialog::backdrop { background: rgb(0 0 0 / .55); }
-dialog form { display: grid; gap: 14px; }
-dialog img { width: 100%; max-height: 42dvh; object-fit: contain; border-radius: 6px; background: var(--bg); display: block; }
-.count { font-size: 14px; color: var(--muted); text-align: right; margin-top: 4px; }
-.actions { display: flex; gap: 8px; }
-.actions .danger { margin-right: auto; }
+/* Dialog */
+.app-dialog { width: min(35rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; padding: 0; border: 0; border-radius: var(--radius); background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-lg); }
+.app-dialog::backdrop { background: rgba(43, 38, 32, .45); backdrop-filter: blur(2px); }
+.app-dialog .record-form { padding: 1.4rem; }
+.app-dialog img { width: 100%; max-height: 42dvh; object-fit: contain; border-radius: var(--radius-sm); background: var(--color-bg-sunken); display: block; }
+.dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: .6rem; margin-top: 1rem; }
+.dialog-actions .button-danger-outline { margin-right: auto; }
+
+@media (min-width: 640px) {
+  .app-header { padding: .6rem 1.5rem; }
+}
 </style>
 </head>
 <body>
-<form id="login" hidden>
-  <h1>Instagram queue</h1>
-  <input name="username" autocomplete="username" value="admin" hidden>
-  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-  <button class="primary">Log in</button>
-  <div class="status error" role="alert" hidden></div>
-</form>
-
-<main id="app" hidden>
-  <header>
-    <div role="tablist" aria-label="Views">
-      <button role="tab" id="tab-queue" aria-controls="panel" aria-selected="true">Queue</button>
-      <button role="tab" id="tab-history" aria-controls="panel" aria-selected="false">History</button>
-    </div>
-    <button id="add" class="primary">Add images</button>
-    <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
-  </header>
-  <div id="status" class="status" role="status" hidden></div>
-  <section id="panel" role="tabpanel" aria-labelledby="tab-queue">
-    <ul id="list" class="list"></ul>
-    <p id="empty" class="empty" hidden></p>
-    <button id="more" class="more" hidden>Show older</button>
-  </section>
-  <button id="logout" class="link">Log out</button>
+<main id="login" class="login-screen" hidden>
+  <form class="login-form">
+    <img class="login-logo" src="icon.svg" alt="" width="56" height="56">
+    <h1>Instagram queue</h1>
+    <div class="status error" role="alert" hidden></div>
+    <input name="username" autocomplete="username" value="admin" hidden>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="button-primary">Log in</button>
+  </form>
 </main>
 
-<dialog id="editor" aria-label="Image details">
-  <form>
+<div id="app" hidden>
+  <header class="app-header">
+    <span class="app-brand"><img src="icon.svg" alt="" width="28" height="28">Instagram queue</span>
+    <button id="logout" class="app-logout">Log out</button>
+  </header>
+  <main class="app-main">
+    <div class="toolbar">
+      <div class="tab-list" role="tablist" aria-label="Views">
+        <button role="tab" id="tab-queue" aria-controls="panel" aria-selected="true">Queue</button>
+        <button role="tab" id="tab-history" aria-controls="panel" aria-selected="false">History</button>
+      </div>
+      <button id="add" class="button-accent-outline">+ Add images</button>
+      <input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+    </div>
+    <div id="status" class="status" role="status" hidden></div>
+    <section id="panel" role="tabpanel" aria-labelledby="tab-queue">
+      <ul id="list" class="list"></ul>
+      <p id="empty" class="empty" hidden></p>
+      <button id="more" class="more" hidden>Show older</button>
+    </section>
+  </main>
+</div>
+
+<dialog id="editor" class="app-dialog" aria-label="Image details">
+  <form class="record-form">
     <img alt="">
-    <label>Name<input name="name" maxlength="200" required autocomplete="off"></label>
-    <label>Text<textarea name="caption"></textarea><div class="count"></div></label>
+    <label for="name">Name</label>
+    <input id="name" name="name" maxlength="200" required autocomplete="off">
+    <label for="caption">Text</label>
+    <textarea id="caption" name="caption"></textarea>
+    <div class="count"></div>
     <div class="status error" role="alert" hidden></div>
-    <div class="actions">
-      <button type="button" class="danger" id="delete">Delete</button>
+    <div class="dialog-actions">
+      <button type="button" class="button-danger-outline" id="delete">Delete</button>
       <button type="button" id="close">Close</button>
-      <button class="primary" id="save">Save</button>
+      <button class="button-primary" id="save">Save</button>
     </div>
   </form>
 </dialog>
@@ -137,7 +197,7 @@ function showLogin() {
   $('#login').hidden = false;
 }
 
-$('#login').onsubmit = async (e) => {
+$('#login form').onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target, btn = f.querySelector('button'), err = f.querySelector('.status');
   btn.disabled = true;
@@ -276,7 +336,7 @@ const form = $('#editor form'), formError = form.querySelector('.status');
 function count() {
   const n = [...form.caption.value].length;
   form.querySelector('.count').textContent = `${n} / ${MAX_CAPTION}`;
-  form.querySelector('.count').style.color = n > MAX_CAPTION ? 'var(--danger)' : '';
+  form.querySelector('.count').classList.toggle('count-over', n > MAX_CAPTION);
 }
 form.caption.oninput = count;
 

@@ -150,6 +150,11 @@ async fn index() -> impl IntoResponse {
     (headers, Html(include_str!("../../ui/index.html")))
 }
 
+async fn icon() -> impl IntoResponse {
+    let headers = [(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=86400")];
+    (headers, include_str!("../../ui/icon.svg"))
+}
+
 #[derive(Deserialize)]
 struct Login {
     password: String,
@@ -335,6 +340,7 @@ async fn main() -> Result<(), lambda_http::Error> {
         .layer(middleware::from_fn_with_state(app.clone(), require_login));
     let router = Router::new()
         .route("/", get(index))
+        .route("/icon.svg", get(icon))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .merge(private)
