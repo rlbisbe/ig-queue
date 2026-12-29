@@ -55,8 +55,8 @@ impl Sender {
     pub async fn send_next(&self, now: DateTime<Utc>) -> Result<Outcome> {
         let Some(img) = self.store.next().await? else {
             self.email(
-                "Instagram: the queue is empty",
-                "There are no images left to post. Upload more to keep going.",
+                "Instagram: la cola está vacía",
+                "No quedan imágenes por publicar. Sube más para continuar.",
                 None,
             )
             .await?;
@@ -77,8 +77,9 @@ impl Sender {
             .context("downloading image")?
             .into_bytes();
 
-        let subject = format!("Instagram: {} ({left} left)", img.name);
-        let body = if img.caption.is_empty() { "(no text)" } else { &img.caption };
+        let verb = if left == 1 { "queda" } else { "quedan" };
+        let subject = format!("Instagram: {} ({verb} {left})", img.name);
+        let body = if img.caption.is_empty() { "(sin texto)" } else { &img.caption };
         self.email(&subject, body, Some(attachment(&img, bytes.to_vec())?)).await?;
 
         if !self.store.mark_sent(&img.id, now).await? {

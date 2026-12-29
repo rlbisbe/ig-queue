@@ -56,7 +56,7 @@ impl IntoResponse for ApiError {
             Self::Bad(code, msg) => (code, msg),
             Self::Internal(e) => {
                 tracing::error!("{e:#}");
-                (StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong. Check the logs.")
+                (StatusCode::INTERNAL_SERVER_ERROR, "Algo ha fallado. Revisa los registros.")
             }
         };
         (code, Json(json!({ "error": msg }))).into_response()
@@ -69,7 +69,7 @@ fn bad<T>(msg: &'static str) -> Api<T> {
     Err(ApiError::Bad(StatusCode::BAD_REQUEST, msg))
 }
 
-const GONE: ApiError = ApiError::Bad(StatusCode::CONFLICT, "That image was already sent or deleted.");
+const GONE: ApiError = ApiError::Bad(StatusCode::CONFLICT, "Esa imagen ya se ha enviado o eliminado.");
 
 impl App {
     async fn get_url(&self, key: &str) -> anyhow::Result<String> {
@@ -125,13 +125,13 @@ impl App {
 
 fn check_text(name: &str, caption: &str) -> Api<()> {
     if name.is_empty() || name.chars().count() > MAX_NAME {
-        return bad("The name must have between 1 and 200 characters.");
+        return bad("El nombre debe tener entre 1 y 200 caracteres.");
     }
     if name.chars().any(char::is_control) {
-        return bad("The name has characters that aren't allowed.");
+        return bad("El nombre contiene caracteres no permitidos.");
     }
     if caption.chars().count() > MAX_CAPTION {
-        return bad("The text is over Instagram's limit of 2,200 characters.");
+        return bad("El texto supera el límite de Instagram de 2200 caracteres.");
     }
     Ok(())
 }
@@ -171,7 +171,7 @@ async fn login(State(app): Ctx, Json(body): Json<Login>) -> Response {
         return (cookie(&token, session::TTL_SECS), Json(json!({}))).into_response();
     }
     tokio::time::sleep(Duration::from_secs(1)).await;
-    ApiError::Bad(StatusCode::UNAUTHORIZED, "Wrong password.").into_response()
+    ApiError::Bad(StatusCode::UNAUTHORIZED, "Contraseña incorrecta.").into_response()
 }
 
 async fn logout() -> impl IntoResponse {
@@ -190,7 +190,7 @@ async fn require_login(State(app): Ctx, headers: HeaderMap, req: Request, next: 
     if ok {
         next.run(req).await
     } else {
-        ApiError::Bad(StatusCode::UNAUTHORIZED, "Log in first.").into_response()
+        ApiError::Bad(StatusCode::UNAUTHORIZED, "Inicia sesión primero.").into_response()
     }
 }
 
@@ -220,13 +220,13 @@ struct UploadRequest {
 
 async fn start_upload(State(app): Ctx, Json(u): Json<UploadRequest>) -> Api {
     if !image_type(&u.content_type) {
-        return bad("Use JPEG, PNG or WebP images.");
+        return bad("Usa imágenes JPEG, PNG o WebP.");
     }
     if !(1..=MAX_IMAGE_BYTES).contains(&u.size) {
-        return bad("Images can be up to 20 MB.");
+        return bad("Las imágenes pueden ocupar hasta 20 MB.");
     }
     if !(1..=MAX_THUMB_BYTES).contains(&u.thumb_size) {
-        return bad("The preview is too large.");
+        return bad("La vista previa es demasiado grande.");
     }
     let id = Uuid::new_v4();
     Ok(Json(json!({
@@ -251,13 +251,13 @@ async fn create(State(app): Ctx, Json(n): Json<NewImage>) -> Api {
     let head = match app.s3.head_object().bucket(&app.bucket).key(&incoming).send().await {
         Ok(h) => h,
         Err(e) if e.as_service_error().is_some_and(|e| e.is_not_found()) => {
-            return bad("The upload didn't finish. Try again.");
+            return bad("La subida no ha terminado. Inténtalo de nuevo.");
         }
         Err(e) => return Err(e.into()),
     };
     let content_type = head.content_type().unwrap_or_default().to_string();
     if !image_type(&content_type) {
-        return bad("Use JPEG, PNG or WebP images.");
+        return bad("Usa imágenes JPEG, PNG o WebP.");
     }
     let img = Image {
         id: n.id.to_string(),
