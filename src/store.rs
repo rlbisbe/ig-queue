@@ -63,11 +63,7 @@ pub fn general(account: &str) -> String {
 }
 
 fn of_account(what: &str, account: &str) -> String {
-    if account == MAIN {
-        what.into()
-    } else {
-        format!("{what}#{account}")
-    }
+    if account == MAIN { what.into() } else { format!("{what}#{account}") }
 }
 
 #[derive(Clone)]
@@ -134,10 +130,7 @@ impl Store {
             .item("s3_key", s(&img.s3_key))
             .item("thumb_key", s(&img.thumb_key))
             .item("content_type", s(&img.content_type))
-            .item(
-                "created_at",
-                s(now.to_rfc3339_opts(SecondsFormat::Millis, true)),
-            )
+            .item("created_at", s(now.to_rfc3339_opts(SecondsFormat::Millis, true)))
             .item("status", s(pending_status(&img.folder)))
             .item("sort", s(sort_key::pending(&img.name, &img.id)))
             .condition_expression("attribute_not_exists(id)")
@@ -149,37 +142,18 @@ impl Store {
 
     /// Pending images of one folder, in the order they will be sent.
     pub async fn queue(&self, folder: &str) -> Result<Vec<Image>> {
-        self.list(&pending_status(folder))
-            .await?
-            .iter()
-            .map(parse)
-            .collect()
+        self.list(&pending_status(folder)).await?.iter().map(parse).collect()
     }
 
     /// All accounts by name, with the main one first. `email` is the main one's until it's edited.
     pub async fn accounts(&self, email: &str) -> Result<Vec<Account>> {
         let name = email.split('@').next().unwrap_or(email);
-        let mut out = vec![Account {
-            id: MAIN.into(),
-            name: name.into(),
-            email: email.into(),
-        }];
+        let mut out = vec![Account { id: MAIN.into(), name: name.into(), email: email.into() }];
         for item in self.list(ACCOUNT).await? {
             let id = get(&item, "id")?;
-            let id = id
-                .strip_prefix(ACCOUNT_KEY)
-                .context("account with a bad id")?
-                .to_string();
-            let account = Account {
-                id,
-                name: get(&item, "name")?,
-                email: get(&item, "email")?,
-            };
-            if account.id == MAIN {
-                out[0] = account
-            } else {
-                out.push(account)
-            }
+            let id = id.strip_prefix(ACCOUNT_KEY).context("account with a bad id")?.to_string();
+            let account = Account { id, name: get(&item, "name")?, email: get(&item, "email")? };
+            if account.id == MAIN { out[0] = account } else { out.push(account) }
         }
         Ok(out)
     }
@@ -203,41 +177,23 @@ impl Store {
     /// Deletes an account and its folders. Its history stays in the table.
     pub async fn delete_account(&self, id: &str) -> Result<()> {
         for folder in self.folders(id).await? {
-            self.delete_item(format!("{FOLDER_KEY}{}", folder.id))
-                .await
-                .context("deleting folder")?;
+            self.delete_item(format!("{FOLDER_KEY}{}", folder.id)).await.context("deleting folder")?;
         }
-        self.delete_item(format!("{ACCOUNT_KEY}{id}"))
-            .await
-            .context("deleting account")
+        self.delete_item(format!("{ACCOUNT_KEY}{id}")).await.context("deleting account")
     }
 
     async fn delete_item(&self, key: String) -> Result<()> {
-        self.db
-            .delete_item()
-            .table_name(&self.table)
-            .key("id", s(key))
-            .send()
-            .await?;
+        self.db.delete_item().table_name(&self.table).key("id", s(key)).send().await?;
         Ok(())
     }
 
     /// All folders of an account by name, with the general one first.
     pub async fn folders(&self, account: &str) -> Result<Vec<Folder>> {
-        let mut out = vec![Folder {
-            id: general(account),
-            name: GENERAL_NAME.into(),
-        }];
+        let mut out = vec![Folder { id: general(account), name: GENERAL_NAME.into() }];
         for item in self.list(&of_account(FOLDER, account)).await? {
             let id = get(&item, "id")?;
-            let id = id
-                .strip_prefix(FOLDER_KEY)
-                .context("folder with a bad id")?
-                .to_string();
-            out.push(Folder {
-                id,
-                name: get(&item, "name")?,
-            });
+            let id = id.strip_prefix(FOLDER_KEY).context("folder with a bad id")?.to_string();
+            out.push(Folder { id, name: get(&item, "name")? });
         }
         Ok(out)
     }
@@ -260,12 +216,9 @@ impl Store {
     /// Deletes a folder. Its pending images go to the general one first, so none is left behind.
     pub async fn delete_folder(&self, account: &str, id: &str) -> Result<()> {
         for img in self.queue(id).await? {
-            self.edit(&img.id, &img.name, &img.caption, &general(account))
-                .await?;
+            self.edit(&img.id, &img.name, &img.caption, &general(account)).await?;
         }
-        self.delete_item(format!("{FOLDER_KEY}{id}"))
-            .await
-            .context("deleting folder")
+        self.delete_item(format!("{FOLDER_KEY}{id}")).await.context("deleting folder")
     }
 
     async fn list(&self, status: &str) -> Result<Vec<Item>> {
@@ -338,10 +291,7 @@ impl Store {
                 .send()
                 .await
                 .context("reading next image")?;
-            if let Some(item) = fresh
-                .item
-                .filter(|i| get(i, "status").is_ok_and(|v| v == status))
-            {
+            if let Some(item) = fresh.item.filter(|i| get(i, "status").is_ok_and(|v| v == status)) {
                 return parse(&item).map(Some);
             }
         }
@@ -386,12 +336,7 @@ impl Store {
             .await;
         match r {
             Ok(_) => Ok(true),
-            Err(e)
-                if e.as_service_error()
-                    .is_some_and(|e| e.is_conditional_check_failed_exception()) =>
-            {
-                Ok(false)
-            }
+            Err(e) if e.as_service_error().is_some_and(|e| e.is_conditional_check_failed_exception()) => Ok(false),
             Err(e) => Err(e).context("editing image"),
         }
     }
@@ -411,25 +356,14 @@ impl Store {
             .await;
         match r {
             Ok(o) => o.attributes().map(parse).transpose(),
-            Err(e)
-                if e.as_service_error()
-                    .is_some_and(|e| e.is_conditional_check_failed_exception()) =>
-            {
-                Ok(None)
-            }
+            Err(e) if e.as_service_error().is_some_and(|e| e.is_conditional_check_failed_exception()) => Ok(None),
             Err(e) => Err(e).context("deleting image"),
         }
     }
 
     /// Moves an image to the history of its account, with the name its folder had.
     /// Returns false if it was deleted meanwhile.
-    pub async fn mark_sent(
-        &self,
-        account: &str,
-        id: &str,
-        folder: &str,
-        now: DateTime<Utc>,
-    ) -> Result<bool> {
+    pub async fn mark_sent(&self, account: &str, id: &str, folder: &str, now: DateTime<Utc>) -> Result<bool> {
         let at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
         let r = self
             .db
@@ -448,45 +382,27 @@ impl Store {
             .await;
         match r {
             Ok(_) => Ok(true),
-            Err(e)
-                if e.as_service_error()
-                    .is_some_and(|e| e.is_conditional_check_failed_exception()) =>
-            {
-                Ok(false)
-            }
+            Err(e) if e.as_service_error().is_some_and(|e| e.is_conditional_check_failed_exception()) => Ok(false),
             Err(e) => Err(e).context("marking image as sent"),
         }
     }
 
     /// Takes the lock of one folder for one day. The lease lets a retry take over from a run that crashed.
-    pub async fn claim_day(
-        &self,
-        day: &str,
-        folder: &str,
-        now: DateTime<Utc>,
-        lease_secs: i64,
-    ) -> Result<Claim> {
+    pub async fn claim_day(&self, day: &str, folder: &str, now: DateTime<Utc>, lease_secs: i64) -> Result<Claim> {
         let key = lock_key(day, folder);
         let r = self
             .db
             .put_item()
             .table_name(&self.table)
             .item("id", s(&key))
-            .item(
-                "lease_until",
-                Av::N((now.timestamp() + lease_secs).to_string()),
-            )
-            .condition_expression(
-                "attribute_not_exists(id) OR (attribute_not_exists(done) AND lease_until < :now)",
-            )
+            .item("lease_until", Av::N((now.timestamp() + lease_secs).to_string()))
+            .condition_expression("attribute_not_exists(id) OR (attribute_not_exists(done) AND lease_until < :now)")
             .expression_attribute_values(":now", Av::N(now.timestamp().to_string()))
             .send()
             .await;
         match r {
             Ok(_) => return Ok(Claim::Acquired),
-            Err(e)
-                if e.as_service_error()
-                    .is_some_and(|e| e.is_conditional_check_failed_exception()) => {}
+            Err(e) if e.as_service_error().is_some_and(|e| e.is_conditional_check_failed_exception()) => {}
             Err(e) => return Err(e).context("taking the daily lock"),
         }
         let lock = self
@@ -499,11 +415,7 @@ impl Store {
             .await
             .context("reading the daily lock")?;
         let done = lock.item.is_some_and(|i| i.contains_key("done"));
-        Ok(if done {
-            Claim::AlreadyDone
-        } else {
-            Claim::InProgress
-        })
+        Ok(if done { Claim::AlreadyDone } else { Claim::InProgress })
     }
 
     pub async fn finish_day(&self, day: &str, folder: &str) -> Result<()> {
@@ -520,8 +432,6 @@ impl Store {
     }
 
     pub async fn release_day(&self, day: &str, folder: &str) -> Result<()> {
-        self.delete_item(lock_key(day, folder))
-            .await
-            .context("releasing the daily lock")
+        self.delete_item(lock_key(day, folder)).await.context("releasing the daily lock")
     }
 }

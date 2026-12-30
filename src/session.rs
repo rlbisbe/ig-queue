@@ -29,9 +29,7 @@ impl Sessions {
     }
 
     pub fn password_ok(&self, given: &str) -> bool {
-        mac(b"ig-queue-login", given.as_bytes())
-            .ct_eq(&self.password_mac)
-            .into()
+        mac(b"ig-queue-login", given.as_bytes()).ct_eq(&self.password_mac).into()
     }
 
     pub fn issue(&self, now: i64) -> String {
@@ -40,14 +38,9 @@ impl Sessions {
     }
 
     pub fn valid(&self, token: &str, now: i64) -> bool {
-        let Some((exp, sig)) = token.split_once('.') else {
-            return false;
-        };
-        let Ok(sig) = hex::decode(sig) else {
-            return false;
-        };
-        bool::from(mac(&self.key, exp.as_bytes()).ct_eq(&sig))
-            && exp.parse::<i64>().is_ok_and(|e| e > now)
+        let Some((exp, sig)) = token.split_once('.') else { return false };
+        let Ok(sig) = hex::decode(sig) else { return false };
+        bool::from(mac(&self.key, exp.as_bytes()).ct_eq(&sig)) && exp.parse::<i64>().is_ok_and(|e| e > now)
     }
 }
 

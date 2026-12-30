@@ -101,10 +101,7 @@ impl IntoResponse for ApiError {
             Self::Bad(code, msg) => (code, msg),
             Self::Internal(e) => {
                 tracing::error!("{e:#}");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Algo ha fallado. Revisa los registros.",
-                )
+                (StatusCode::INTERNAL_SERVER_ERROR, "Algo ha fallado. Revisa los registros.")
             }
         };
         (code, Json(json!({ "error": msg }))).into_response()
@@ -117,23 +114,12 @@ fn bad<T>(msg: &'static str) -> Api<T> {
     Err(ApiError::Bad(StatusCode::BAD_REQUEST, msg))
 }
 
-const GONE: ApiError = ApiError::Bad(
-    StatusCode::CONFLICT,
-    "Esa imagen ya se ha enviado o eliminado.",
-);
+const GONE: ApiError = ApiError::Bad(StatusCode::CONFLICT, "Esa imagen ya se ha enviado o eliminado.");
 
 impl App {
     async fn get_url(&self, key: &str) -> anyhow::Result<String> {
         let ttl = PresigningConfig::expires_in(Duration::from_secs(3600))?;
-        Ok(self
-            .s3
-            .get_object()
-            .bucket(&self.bucket)
-            .key(key)
-            .presigned(ttl)
-            .await?
-            .uri()
-            .to_string())
+        Ok(self.s3.get_object().bucket(&self.bucket).key(key).presigned(ttl).await?.uri().to_string())
     }
 
     /// Type and length are part of the signature, so S3 rejects anything else.
@@ -168,31 +154,15 @@ impl App {
     }
 
     async fn account(&self, id: &str) -> Api<Account> {
-        self.store
-            .accounts(&self.main_email)
-            .await?
-            .into_iter()
-            .find(|a| a.id == id)
-            .ok_or(NO_ACCOUNT)
+        self.store.accounts(&self.main_email).await?.into_iter().find(|a| a.id == id).ok_or(NO_ACCOUNT)
     }
 
     /// Whether AWS lets the app send to and from an address: its owner has clicked the link in AWS's email.
     /// None if there's no way to know.
     async fn confirmed(&self, email: &str) -> Option<bool> {
-        match self
-            .ses
-            .get_email_identity()
-            .email_identity(email)
-            .send()
-            .await
-        {
+        match self.ses.get_email_identity().email_identity(email).send().await {
             Ok(r) => Some(r.verified_for_sending_status()),
-            Err(e)
-                if e.as_service_error()
-                    .is_some_and(|e| e.is_not_found_exception()) =>
-            {
-                Some(false)
-            }
+            Err(e) if e.as_service_error().is_some_and(|e| e.is_not_found_exception()) => Some(false),
             Err(e) => {
                 tracing::warn!("could not check an address: {}", code(&e));
                 None
@@ -206,24 +176,12 @@ impl App {
             return Ok(());
         }
         // AWS only sends it when the address is new.
-        if let Err(e) = self
-            .ses
-            .delete_email_identity()
-            .email_identity(email)
-            .send()
-            .await
-            && !e
-                .as_service_error()
-                .is_some_and(|e| e.is_not_found_exception())
+        if let Err(e) = self.ses.delete_email_identity().email_identity(email).send().await
+            && !e.as_service_error().is_some_and(|e| e.is_not_found_exception())
         {
             return Err(ses_error(&e));
         }
-        self.ses
-            .create_email_identity()
-            .email_identity(email)
-            .send()
-            .await
-            .map_err(|e| ses_error(&e))?;
+        self.ses.create_email_identity().email_identity(email).send().await.map_err(|e| ses_error(&e))?;
         Ok(())
     }
 
@@ -237,38 +195,19 @@ impl App {
             return bad("Esa dirección de correo no es válida.");
         }
         let accounts = self.store.accounts(&self.main_email).await?;
-        if accounts
-            .iter()
-            .any(|a| a.id != id && a.name.to_lowercase() == name.to_lowercase())
-        {
+        if accounts.iter().any(|a| a.id != id && a.name.to_lowercase() == name.to_lowercase()) {
             return bad("Ya hay una cuenta con ese nombre.");
         }
         if !accounts.iter().any(|a| a.id == id && a.email == email) {
             self.ask_confirmation(email).await?;
         }
-        self.store
-            .save_account(&Account {
-                id,
-                name: name.into(),
-                email: email.into(),
-            })
-            .await?;
+        self.store.save_account(&Account { id, name: name.into(), email: email.into() }).await?;
         Ok(())
     }
 
     async fn check_folder(&self, account: &str, id: &str) -> Api<()> {
         self.account(account).await?;
-        if self
-            .store
-            .folders(account)
-            .await?
-            .iter()
-            .any(|f| f.id == id)
-        {
-            Ok(())
-        } else {
-            Err(NO_FOLDER)
-        }
+        if self.store.folders(account).await?.iter().any(|f| f.id == id) { Ok(()) } else { Err(NO_FOLDER) }
     }
 
     /// Creates a folder or renames one.
@@ -277,24 +216,10 @@ impl App {
         if !short_name(name) {
             return bad("El nombre de la carpeta debe tener entre 1 y 40 caracteres.");
         }
-        if self
-            .store
-            .folders(account)
-            .await?
-            .iter()
-            .any(|f| f.id != id && f.name.to_lowercase() == name.to_lowercase())
-        {
+        if self.store.folders(account).await?.iter().any(|f| f.id != id && f.name.to_lowercase() == name.to_lowercase()) {
             return bad("Ya hay una carpeta con ese nombre.");
         }
-        self.store
-            .save_folder(
-                account,
-                &Folder {
-                    id,
-                    name: name.into(),
-                },
-            )
-            .await?;
+        self.store.save_folder(account, &Folder { id, name: name.into() }).await?;
         Ok(())
     }
 
@@ -314,15 +239,9 @@ impl App {
     }
 }
 
-const NO_FOLDER: ApiError = ApiError::Bad(
-    StatusCode::CONFLICT,
-    "Esa carpeta ya no existe. Recarga la página.",
-);
+const NO_FOLDER: ApiError = ApiError::Bad(StatusCode::CONFLICT, "Esa carpeta ya no existe. Recarga la página.");
 
-const NO_ACCOUNT: ApiError = ApiError::Bad(
-    StatusCode::CONFLICT,
-    "Esa cuenta ya no existe. Recarga la página.",
-);
+const NO_ACCOUNT: ApiError = ApiError::Bad(StatusCode::CONFLICT, "Esa cuenta ya no existe. Recarga la página.");
 
 fn short_name(name: &str) -> bool {
     (1..=MAX_SHORT_NAME).contains(&name.chars().count()) && !name.chars().any(char::is_control)
@@ -330,13 +249,9 @@ fn short_name(name: &str) -> bool {
 
 /// A rough check: the owner has to click a link anyway.
 fn looks_like_email(email: &str) -> bool {
-    let Some((user, domain)) = email.split_once('@') else {
-        return false;
-    };
+    let Some((user, domain)) = email.split_once('@') else { return false };
     email.len() <= 254
-        && email
-            .chars()
-            .all(|c| c.is_ascii_graphic() && !"<>()[],;:\\\"/*".contains(c))
+        && email.chars().all(|c| c.is_ascii_graphic() && !"<>()[],;:\\\"/*".contains(c))
         && !user.is_empty()
         && !domain.contains('@')
         && domain.split('.').count() > 1
@@ -353,9 +268,7 @@ fn ses_error<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> ApiError {
     ApiError::Bad(
         StatusCode::BAD_GATEWAY,
         match code(e) {
-            "AccessDeniedException" | "AccessDenied" => {
-                "Falta un permiso en AWS para añadir correos. Mira infra/README.md."
-            }
+            "AccessDeniedException" | "AccessDenied" => "Falta un permiso en AWS para añadir correos. Mira infra/README.md.",
             "BadRequestException" => "AWS no acepta esa dirección de correo.",
             _ => "AWS no ha podido enviar el correo de confirmación. Inténtalo más tarde.",
         },
@@ -402,31 +315,13 @@ async fn guide_picture(Path(name): Path<String>) -> Response {
 }
 
 async fn worker() -> impl IntoResponse {
-    let version = hex::encode(
-        Sha256::new()
-            .chain_update(PAGE)
-            .chain_update(ICON)
-            .finalize(),
-    );
-    let headers = [
-        (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
-        (header::CACHE_CONTROL, "no-cache"),
-    ];
-    (
-        headers,
-        include_str!("../../ui/sw.js")
-            .replace("shell-VERSION", &format!("shell-{}", &version[..16])),
-    )
+    let version = hex::encode(Sha256::new().chain_update(PAGE).chain_update(ICON).finalize());
+    let headers = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")];
+    (headers, include_str!("../../ui/sw.js").replace("shell-VERSION", &format!("shell-{}", &version[..16])))
 }
 
 fn file(content_type: &'static str, body: &'static [u8]) -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "max-age=86400"),
-        ],
-        body,
-    )
+    ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "max-age=86400")], body)
 }
 
 #[derive(Deserialize)]
@@ -435,10 +330,7 @@ struct Login {
 }
 
 fn cookie(value: &str, max_age: i64) -> [(header::HeaderName, String); 1] {
-    let c = format!(
-        "{}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict",
-        session::COOKIE
-    );
+    let c = format!("{}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict", session::COOKIE);
     [(header::SET_COOKIE, c)]
 }
 
@@ -524,9 +416,7 @@ async fn queue(State(app): Ctx, Query(scope): Query<Scope>) -> Api {
 }
 
 async fn history(State(app): Ctx, Query(scope): Query<Scope>) -> Api {
-    let images = app
-        .view(app.store.history(&scope.account, HISTORY).await?)
-        .await?;
+    let images = app.view(app.store.history(&scope.account, HISTORY).await?).await?;
     Ok(Json(json!({ "images": images })))
 }
 
@@ -535,11 +425,7 @@ struct FolderEdit {
     name: String,
 }
 
-async fn create_folder(
-    State(app): Ctx,
-    Query(scope): Query<Scope>,
-    Json(e): Json<FolderEdit>,
-) -> Api {
+async fn create_folder(State(app): Ctx, Query(scope): Query<Scope>, Json(e): Json<FolderEdit>) -> Api {
     app.account(&scope.account).await?;
     let id = Uuid::new_v4().to_string();
     app.save_folder(&scope.account, id.clone(), e).await?;
@@ -604,14 +490,7 @@ async fn create(State(app): Ctx, Query(scope): Query<Scope>, Json(n): Json<NewIm
     check_text(name, caption)?;
     app.check_folder(&scope.account, &n.folder).await?;
     let incoming = format!("incoming/{}/image", n.id);
-    let head = match app
-        .s3
-        .head_object()
-        .bucket(&app.bucket)
-        .key(&incoming)
-        .send()
-        .await
-    {
+    let head = match app.s3.head_object().bucket(&app.bucket).key(&incoming).send().await {
         Ok(h) => h,
         Err(e) if e.as_service_error().is_some_and(|e| e.is_not_found()) => {
             return bad("La subida no ha terminado. Inténtalo de nuevo.");
@@ -632,14 +511,8 @@ async fn create(State(app): Ctx, Query(scope): Query<Scope>, Json(n): Json<NewIm
         folder: n.folder,
         sent_at: None,
     };
-    app.promote(&incoming, &img.s3_key, &img.content_type)
-        .await?;
-    app.promote(
-        &format!("incoming/{}/thumb", n.id),
-        &img.thumb_key,
-        "image/jpeg",
-    )
-    .await?;
+    app.promote(&incoming, &img.s3_key, &img.content_type).await?;
+    app.promote(&format!("incoming/{}/thumb", n.id), &img.thumb_key, "image/jpeg").await?;
     app.store.add(&img, Utc::now()).await?;
     Ok(Json(json!({ "id": img.id })))
 }
@@ -660,11 +533,7 @@ async fn edit(
     let (name, caption) = (e.name.trim(), e.caption.trim());
     check_text(name, caption)?;
     app.check_folder(&scope.account, &e.folder).await?;
-    if !app
-        .store
-        .edit(&id.to_string(), name, caption, &e.folder)
-        .await?
-    {
+    if !app.store.edit(&id.to_string(), name, caption, &e.folder).await? {
         return Err(GONE);
     }
     Ok(Json(json!({})))
@@ -674,14 +543,7 @@ async fn remove(State(app): Ctx, Path(id): Path<Uuid>) -> Api {
     let img = app.store.delete(&id.to_string()).await?.ok_or(GONE)?;
     for key in [&img.s3_key, &img.thumb_key] {
         // The image is already out of the queue. A leftover file is not worth an error.
-        if let Err(e) = app
-            .s3
-            .delete_object()
-            .bucket(&app.bucket)
-            .key(key)
-            .send()
-            .await
-        {
+        if let Err(e) = app.s3.delete_object().bucket(&app.bucket).key(key).send().await {
             tracing::warn!("could not delete {key}: {e:?}");
         }
     }
@@ -723,18 +585,12 @@ async fn main() -> Result<(), lambda_http::Error> {
 
     let private = Router::new()
         .route("/api/accounts", get(accounts).post(create_account))
-        .route(
-            "/api/accounts/{id}",
-            patch(edit_account).delete(remove_account),
-        )
+        .route("/api/accounts/{id}", patch(edit_account).delete(remove_account))
         .route("/api/accounts/{id}/confirmation", post(resend_confirmation))
         .route("/api/queue", get(queue))
         .route("/api/history", get(history))
         .route("/api/folders", post(create_folder))
-        .route(
-            "/api/folders/{id}",
-            patch(edit_folder).delete(remove_folder),
-        )
+        .route("/api/folders/{id}", patch(edit_folder).delete(remove_folder))
         .route("/api/uploads", post(start_upload))
         .route("/api/images", post(create))
         .route("/api/images/{id}", patch(edit).delete(remove))
@@ -746,35 +602,15 @@ async fn main() -> Result<(), lambda_http::Error> {
         .route("/guia/", get(async || Redirect::permanent("/guia")))
         .route("/guia/{picture}", get(guide_picture))
         .route("/sw.js", get(worker))
-        .route(
-            "/icon.svg",
-            get(async || file("image/svg+xml", ICON.as_bytes())),
-        )
+        .route("/icon.svg", get(async || file("image/svg+xml", ICON.as_bytes())))
         .route(
             "/manifest.webmanifest",
-            get(async || {
-                file(
-                    "application/manifest+json",
-                    include_bytes!("../../ui/manifest.webmanifest"),
-                )
-            }),
+            get(async || file("application/manifest+json", include_bytes!("../../ui/manifest.webmanifest"))),
         )
-        .route(
-            "/icon-192.png",
-            get(async || file("image/png", include_bytes!("../../ui/icon-192.png"))),
-        )
-        .route(
-            "/icon-512.png",
-            get(async || file("image/png", include_bytes!("../../ui/icon-512.png"))),
-        )
-        .route(
-            "/icon-maskable.png",
-            get(async || file("image/png", include_bytes!("../../ui/icon-maskable.png"))),
-        )
-        .route(
-            "/icon-apple.png",
-            get(async || file("image/png", include_bytes!("../../ui/icon-apple.png"))),
-        )
+        .route("/icon-192.png", get(async || file("image/png", include_bytes!("../../ui/icon-192.png"))))
+        .route("/icon-512.png", get(async || file("image/png", include_bytes!("../../ui/icon-512.png"))))
+        .route("/icon-maskable.png", get(async || file("image/png", include_bytes!("../../ui/icon-maskable.png"))))
+        .route("/icon-apple.png", get(async || file("image/png", include_bytes!("../../ui/icon-apple.png"))))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .merge(private)

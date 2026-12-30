@@ -9,9 +9,7 @@ pub fn pending(name: &str, id: &str) -> String {
     let mut rest = lower.as_str();
     while let Some(c) = rest.chars().next() {
         if c.is_ascii_digit() {
-            let end = rest
-                .find(|c: char| !c.is_ascii_digit())
-                .unwrap_or(rest.len());
+            let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
             let digits = rest[..end].trim_start_matches('0');
             out.push_str(&format!("{:03}{}", digits.len(), digits));
             rest = &rest[end..];
@@ -37,34 +35,19 @@ mod tests {
 
     #[test]
     fn numbers_sort_by_value() {
-        assert_eq!(
-            sorted(&["10.jpg", "2.jpg", "1.jpg", "100.jpg"]),
-            ["1.jpg", "2.jpg", "10.jpg", "100.jpg"]
-        );
-        assert_eq!(
-            sorted(&["img12b", "img2z", "img012a"]),
-            ["img2z", "img012a", "img12b"]
-        );
+        assert_eq!(sorted(&["10.jpg", "2.jpg", "1.jpg", "100.jpg"]), ["1.jpg", "2.jpg", "10.jpg", "100.jpg"]);
+        assert_eq!(sorted(&["img12b", "img2z", "img012a"]), ["img2z", "img012a", "img12b"]);
     }
 
     #[test]
     fn zero_padded_and_plain_numbers_mix() {
-        assert_eq!(
-            sorted(&["010.jpg", "9.jpg", "003.jpg"]),
-            ["003.jpg", "9.jpg", "010.jpg"]
-        );
+        assert_eq!(sorted(&["010.jpg", "9.jpg", "003.jpg"]), ["003.jpg", "9.jpg", "010.jpg"]);
     }
 
     #[test]
     fn dates_and_case() {
-        assert_eq!(
-            sorted(&["2027-01-10", "2027-01-9", "2026-12-31"]),
-            ["2026-12-31", "2027-01-9", "2027-01-10"]
-        );
-        assert_eq!(
-            sorted(&["b.jpg", "A.jpg", "C.jpg"]),
-            ["A.jpg", "b.jpg", "C.jpg"]
-        );
+        assert_eq!(sorted(&["2027-01-10", "2027-01-9", "2026-12-31"]), ["2026-12-31", "2027-01-9", "2027-01-10"]);
+        assert_eq!(sorted(&["b.jpg", "A.jpg", "C.jpg"]), ["A.jpg", "b.jpg", "C.jpg"]);
     }
 
     #[test]
