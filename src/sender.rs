@@ -48,7 +48,10 @@ impl Sender {
         let (mut sent, mut failed) = (vec![], vec![]);
         // One account's or folder's problem doesn't stop the others.
         for account in self.store.accounts(&self.main_email).await? {
-            if let Err(e) = self.run_account(&account, now, day, &mut sent, &mut failed).await {
+            if let Err(e) = self
+                .run_account(&account, now, day, &mut sent, &mut failed)
+                .await
+            {
                 failed.push(format!("{}: {e:#}", account.name));
             }
         }
@@ -69,7 +72,10 @@ impl Sender {
     ) -> Result<()> {
         let mut all_empty = true;
         for folder in self.store.folders(&account.id).await? {
-            match self.once(day, &folder.id, now, self.send_next(account, &folder, now)).await {
+            match self
+                .once(day, &folder.id, now, self.send_next(account, &folder, now))
+                .await
+            {
                 Ok(Done::Yes(name)) => {
                     all_empty = false;
                     sent.push(name);
@@ -84,7 +90,11 @@ impl Sender {
         }
         if all_empty {
             // Its lock belongs to no folder.
-            let lock = if account.id == MAIN { "empty".into() } else { format!("empty#{}", account.id) };
+            let lock = if account.id == MAIN {
+                "empty".into()
+            } else {
+                format!("empty#{}", account.id)
+            };
             self.once(day, &lock, now, async {
                 self.email(
                     &account.email,
@@ -110,7 +120,9 @@ impl Sender {
         work: impl Future<Output = Result<Option<String>>>,
     ) -> Result<Done> {
         let done = |r: Option<String>| r.map_or(Done::Nothing, Done::Yes);
-        let Some(day) = day else { return work.await.map(done) };
+        let Some(day) = day else {
+            return work.await.map(done);
+        };
         match self.store.claim_day(day, lock, now, LEASE_SECS).await? {
             Claim::Acquired => {}
             Claim::AlreadyDone => return Ok(Done::Earlier),
@@ -126,8 +138,15 @@ impl Sender {
     }
 
     /// Emails the next image of a folder and returns its name. None if the folder is empty.
-    async fn send_next(&self, account: &Account, folder: &Folder, now: DateTime<Utc>) -> Result<Option<String>> {
-        let Some(img) = self.store.next(&folder.id).await? else { return Ok(None) };
+    async fn send_next(
+        &self,
+        account: &Account,
+        folder: &Folder,
+        now: DateTime<Utc>,
+    ) -> Result<Option<String>> {
+        let Some(img) = self.store.next(&folder.id).await? else {
+            return Ok(None);
+        };
         let left = (self.store.pending_count(&folder.id).await? - 1).max(0);
         let bytes = self
             .s3
@@ -144,18 +163,42 @@ impl Sender {
             .into_bytes();
 
         let verb = if left == 1 { "queda" } else { "quedan" };
-        let place = if folder.id == general(&account.id) { String::new() } else { format!(" · {}", folder.name) };
+        let place = if folder.id == general(&account.id) {
+            String::new()
+        } else {
+            format!(" · {}", folder.name)
+        };
         let subject = format!("Instagram{place}: {} ({verb} {left})", img.name);
-        let body = if img.caption.is_empty() { "(sin texto)" } else { &img.caption };
-        self.email(&account.email, &subject, body, Some(attachment(&img, bytes.to_vec())?)).await?;
+        let body = if img.caption.is_empty() {
+            "(sin texto)"
+        } else {
+            &img.caption
+        };
+        self.email(
+            &account.email,
+            &subject,
+            body,
+            Some(attachment(&img, bytes.to_vec())?),
+        )
+        .await?;
 
-        if !self.store.mark_sent(&account.id, &img.id, &folder.name, now).await? {
+        if !self
+            .store
+            .mark_sent(&account.id, &img.id, &folder.name, now)
+            .await?
+        {
             tracing::warn!(id = img.id, "image was deleted while it was being sent");
         }
         Ok(Some(img.name))
     }
 
-    async fn email(&self, to: &str, subject: &str, body: &str, file: Option<Attachment>) -> Result<()> {
+    async fn email(
+        &self,
+        to: &str,
+        subject: &str,
+        body: &str,
+        file: Option<Attachment>,
+    ) -> Result<()> {
         let utf8 = |t: &str| Content::builder().data(t).charset("UTF-8").build();
         let message = Message::builder()
             .subject(utf8(subject)?)
@@ -186,7 +229,13 @@ fn attachment(img: &Image, bytes: Vec<u8>) -> Result<Attachment> {
 fn file_name(name: &str, content_type: &str) -> String {
     let clean: String = name
         .chars()
-        .map(|c| if c.is_control() || "/\\\"<>:|?*;".contains(c) { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || "/\\\"<>:|?*;".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     let (ext, known): (&str, &[&str]) = match content_type {
         "image/png" => ("png", &[".png"]),
@@ -194,7 +243,11 @@ fn file_name(name: &str, content_type: &str) -> String {
         _ => ("jpg", &[".jpg", ".jpeg"]),
     };
     let lower = clean.to_lowercase();
-    if known.iter().any(|k| lower.ends_with(k)) { clean } else { format!("{clean}.{ext}") }
+    if known.iter().any(|k| lower.ends_with(k)) {
+        clean
+    } else {
+        format!("{clean}.{ext}")
+    }
 }
 
 #[cfg(test)]

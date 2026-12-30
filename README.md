@@ -17,6 +17,7 @@ Verify a domain you own in SES (DKIM) and set the `EMAIL_FROM` secret to an addr
 
 ## Behaviour
 
+- The user guide, in Spanish, is at `/guia`, open to anyone. The app links to its sections. Its pictures use sample data.
 - All accounts share the password. Each has its own address, folders, queue and history. The first one uses the address of the deployment until you edit it; it can't be deleted.
 - AWS sends a link to the address of a new account. Nothing is sent to it until its owner opens the link.
 - An account can be deleted once its queue is empty. Its history stays in the table.
