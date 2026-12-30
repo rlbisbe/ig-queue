@@ -1,6 +1,6 @@
 # ig-queue
 
-Emails you one image per folder a day, with its text, ready to post on Instagram by hand.
+Emails you one image per folder a day, for one or more accounts, with its text, ready to post on Instagram by hand.
 
 - `sender` Lambda: runs at 09:00 Europe/Madrid, Monday to Saturday. For each folder, it emails the first pending image by name and moves it to history.
 - `app` Lambda: web UI and API behind a password, on a Function URL.
@@ -17,9 +17,13 @@ Verify a domain you own in SES (DKIM) and set the `EMAIL_FROM` secret to an addr
 
 ## Behaviour
 
+- All accounts share the password. Each has its own address, folders, queue and history. The first one uses the address of the deployment until you edit it; it can't be deleted.
+- AWS sends a link to the address of a new account. Nothing is sent to it until its owner opens the link.
+- An account can be deleted once its queue is empty. Its history stays in the table.
+- Failure alerts go to the address of the deployment only.
 - Every image is in one folder. General is always there; the others can be created, renamed and deleted. Deleting one moves its images to General.
 - An image without text is sent as `(sin texto)`.
-- An empty folder sends nothing. If all of them are empty, one email says so.
+- An empty folder sends nothing. If all the folders of an account are empty, one email says so.
 - Names sort by number: `2.jpg` goes before `10.jpg`. Case is ignored.
 - The next image is worked out on every run. A new `003.jpg` goes next even if `010.jpg` was already sent.
 - At most one scheduled image per folder and local day. If one fails, the other folders are still sent. The image stays in the queue, Lambda retries twice, then SNS alerts you.

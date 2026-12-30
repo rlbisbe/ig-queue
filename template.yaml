@@ -5,7 +5,7 @@ Description: ig-queue. Emails one queued image a day. Deployed by GitHub Actions
 Parameters:
   EmailTo:
     Type: String
-    Description: Address that receives the daily image and any failure alerts
+    Description: Address of the first account, which can be changed in the app, and of any failure alerts
   EmailFrom:
     Type: String
     Default: ""
@@ -135,6 +135,7 @@ Resources:
       Environment:
         Variables:
           PASSWORD_PARAM: !Ref PasswordParam
+          EMAIL_TO: !Ref EmailTo
       FunctionUrlConfig:
         AuthType: NONE
 

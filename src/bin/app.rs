@@ -1,12 +1,13 @@
 use anyhow::Context;
 use aws_config::BehaviorVersion;
 use aws_sdk_s3::{
+    error::{ProvideErrorMetadata, SdkError},
     presigning::PresigningConfig,
     types::MetadataDirective,
 };
 use axum::{
     Json, Router,
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
@@ -16,7 +17,7 @@ use chrono::Utc;
 use ig_queue::{
     config,
     session::{self, Sessions},
-    store::{Folder, Image, Store},
+    store::{Account, Folder, Image, MAIN, Store},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,7 +30,8 @@ const MAX_THUMB_BYTES: i64 = 300 * 1024;
 const MAX_NAME: usize = 200;
 /// Instagram's own caption limit.
 const MAX_CAPTION: usize = 2200;
-const MAX_FOLDER_NAME: usize = 40;
+/// Of folders and accounts.
+const MAX_SHORT_NAME: usize = 40;
 const PAGE: &str = include_str!("../../ui/index.html");
 const ICON: &str = include_str!("../../ui/icon.svg");
 /// The history shows this many images. Older ones stay in the table.
@@ -39,7 +41,20 @@ struct App {
     store: Store,
     s3: aws_sdk_s3::Client,
     bucket: String,
+    ses: aws_sdk_sesv2::Client,
+    main_email: String,
     sessions: Sessions,
+}
+
+/// The account a request is about: `?account=<id>`. Without it, the main one.
+#[derive(Deserialize)]
+struct Scope {
+    #[serde(default = "main_account")]
+    account: String,
+}
+
+fn main_account() -> String {
+    MAIN.into()
 }
 
 type Ctx = State<Arc<App>>;
@@ -113,20 +128,73 @@ impl App {
         Ok(out)
     }
 
-    async fn check_folder(&self, id: &str) -> Api<()> {
-        if self.store.folders().await?.iter().any(|f| f.id == id) { Ok(()) } else { Err(NO_FOLDER) }
+    async fn account(&self, id: &str) -> Api<Account> {
+        self.store.accounts(&self.main_email).await?.into_iter().find(|a| a.id == id).ok_or(NO_ACCOUNT)
+    }
+
+    /// Whether AWS lets the app send to and from an address: its owner has clicked the link in AWS's email.
+    /// None if there's no way to know.
+    async fn confirmed(&self, email: &str) -> Option<bool> {
+        match self.ses.get_email_identity().email_identity(email).send().await {
+            Ok(r) => Some(r.verified_for_sending_status()),
+            Err(e) if e.as_service_error().is_some_and(|e| e.is_not_found_exception()) => Some(false),
+            Err(e) => {
+                tracing::warn!("could not check an address: {}", code(&e));
+                None
+            }
+        }
+    }
+
+    /// Makes AWS send the email with the link, again if it was already sent.
+    async fn ask_confirmation(&self, email: &str) -> Api<()> {
+        if self.confirmed(email).await == Some(true) {
+            return Ok(());
+        }
+        // AWS only sends it when the address is new.
+        if let Err(e) = self.ses.delete_email_identity().email_identity(email).send().await
+            && !e.as_service_error().is_some_and(|e| e.is_not_found_exception())
+        {
+            return Err(ses_error(&e));
+        }
+        self.ses.create_email_identity().email_identity(email).send().await.map_err(|e| ses_error(&e))?;
+        Ok(())
+    }
+
+    /// Creates an account or changes one.
+    async fn save_account(&self, id: String, e: AccountEdit) -> Api<()> {
+        let (name, email) = (e.name.trim(), e.email.trim());
+        if !short_name(name) {
+            return bad("El nombre de la cuenta debe tener entre 1 y 40 caracteres.");
+        }
+        if !looks_like_email(email) {
+            return bad("Esa dirección de correo no es válida.");
+        }
+        let accounts = self.store.accounts(&self.main_email).await?;
+        if accounts.iter().any(|a| a.id != id && a.name.to_lowercase() == name.to_lowercase()) {
+            return bad("Ya hay una cuenta con ese nombre.");
+        }
+        if !accounts.iter().any(|a| a.id == id && a.email == email) {
+            self.ask_confirmation(email).await?;
+        }
+        self.store.save_account(&Account { id, name: name.into(), email: email.into() }).await?;
+        Ok(())
+    }
+
+    async fn check_folder(&self, account: &str, id: &str) -> Api<()> {
+        self.account(account).await?;
+        if self.store.folders(account).await?.iter().any(|f| f.id == id) { Ok(()) } else { Err(NO_FOLDER) }
     }
 
     /// Creates a folder or renames one.
-    async fn save_folder(&self, id: String, e: FolderEdit) -> Api<()> {
+    async fn save_folder(&self, account: &str, id: String, e: FolderEdit) -> Api<()> {
         let name = e.name.trim();
-        if name.is_empty() || name.chars().count() > MAX_FOLDER_NAME || name.chars().any(char::is_control) {
+        if !short_name(name) {
             return bad("El nombre de la carpeta debe tener entre 1 y 40 caracteres.");
         }
-        if self.store.folders().await?.iter().any(|f| f.id != id && f.name.to_lowercase() == name.to_lowercase()) {
+        if self.store.folders(account).await?.iter().any(|f| f.id != id && f.name.to_lowercase() == name.to_lowercase()) {
             return bad("Ya hay una carpeta con ese nombre.");
         }
-        self.store.save_folder(&Folder { id, name: name.into() }).await?;
+        self.store.save_folder(account, &Folder { id, name: name.into() }).await?;
         Ok(())
     }
 
@@ -147,6 +215,40 @@ impl App {
 }
 
 const NO_FOLDER: ApiError = ApiError::Bad(StatusCode::CONFLICT, "Esa carpeta ya no existe. Recarga la página.");
+
+const NO_ACCOUNT: ApiError = ApiError::Bad(StatusCode::CONFLICT, "Esa cuenta ya no existe. Recarga la página.");
+
+fn short_name(name: &str) -> bool {
+    (1..=MAX_SHORT_NAME).contains(&name.chars().count()) && !name.chars().any(char::is_control)
+}
+
+/// A rough check: the owner has to click a link anyway.
+fn looks_like_email(email: &str) -> bool {
+    let Some((user, domain)) = email.split_once('@') else { return false };
+    email.len() <= 254
+        && email.chars().all(|c| c.is_ascii_graphic() && !"<>()[],;:\\\"/*".contains(c))
+        && !user.is_empty()
+        && !domain.contains('@')
+        && domain.split('.').count() > 1
+        && domain.split('.').all(|part| !part.is_empty())
+}
+
+fn code<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> &str {
+    e.code().unwrap_or("no answer")
+}
+
+fn ses_error<E: ProvideErrorMetadata, R>(e: &SdkError<E, R>) -> ApiError {
+    // The message can hold the address, so only the code is logged.
+    tracing::error!("SES: {}", code(e));
+    ApiError::Bad(
+        StatusCode::BAD_GATEWAY,
+        match code(e) {
+            "AccessDeniedException" | "AccessDenied" => "Falta un permiso en AWS para añadir correos. Mira infra/README.md.",
+            "BadRequestException" => "AWS no acepta esa dirección de correo.",
+            _ => "AWS no ha podido enviar el correo de confirmación. Inténtalo más tarde.",
+        },
+    )
+}
 
 fn check_length(text: &str) -> Api<()> {
     if text.chars().count() > MAX_CAPTION {
@@ -229,17 +331,60 @@ async fn require_login(State(app): Ctx, headers: HeaderMap, req: Request, next: 
     }
 }
 
-async fn queue(State(app): Ctx) -> Api {
+async fn accounts(State(app): Ctx) -> Api {
+    let accounts = app.store.accounts(&app.main_email).await?;
+    let mut out = vec![];
+    for a in accounts {
+        out.push(json!({ "id": a.id, "name": a.name, "email": a.email, "confirmed": app.confirmed(&a.email).await }));
+    }
+    Ok(Json(json!({ "accounts": out })))
+}
+
+#[derive(Deserialize)]
+struct AccountEdit {
+    name: String,
+    email: String,
+}
+
+async fn create_account(State(app): Ctx, Json(e): Json<AccountEdit>) -> Api {
+    let id = Uuid::new_v4().to_string();
+    app.save_account(id.clone(), e).await?;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn edit_account(State(app): Ctx, Path(id): Path<String>, Json(e): Json<AccountEdit>) -> Api {
+    app.account(&id).await?;
+    app.save_account(id, e).await?;
+    Ok(Json(json!({})))
+}
+
+async fn remove_account(State(app): Ctx, Path(id): Path<Uuid>) -> Api {
+    let id = app.account(&id.to_string()).await?.id;
+    for f in app.store.folders(&id).await? {
+        if app.store.pending_count(&f.id).await? > 0 {
+            return bad("Esta cuenta tiene imágenes en la cola. Elimínalas antes.");
+        }
+    }
+    app.store.delete_account(&id).await?;
+    Ok(Json(json!({})))
+}
+
+async fn resend_confirmation(State(app): Ctx, Path(id): Path<String>) -> Api {
+    app.ask_confirmation(&app.account(&id).await?.email).await?;
+    Ok(Json(json!({})))
+}
+
+async fn queue(State(app): Ctx, Query(scope): Query<Scope>) -> Api {
     let mut folders = vec![];
-    for f in app.store.folders().await? {
+    for f in app.store.folders(&scope.account).await? {
         let images = app.view(app.store.queue(&f.id).await?).await?;
         folders.push(json!({ "id": f.id, "name": f.name, "images": images }));
     }
     Ok(Json(json!({ "folders": folders })))
 }
 
-async fn history(State(app): Ctx) -> Api {
-    let images = app.view(app.store.history(HISTORY).await?).await?;
+async fn history(State(app): Ctx, Query(scope): Query<Scope>) -> Api {
+    let images = app.view(app.store.history(&scope.account, HISTORY).await?).await?;
     Ok(Json(json!({ "images": images })))
 }
 
@@ -248,21 +393,29 @@ struct FolderEdit {
     name: String,
 }
 
-async fn create_folder(State(app): Ctx, Json(e): Json<FolderEdit>) -> Api {
+async fn create_folder(State(app): Ctx, Query(scope): Query<Scope>, Json(e): Json<FolderEdit>) -> Api {
+    app.account(&scope.account).await?;
     let id = Uuid::new_v4().to_string();
-    app.save_folder(id.clone(), e).await?;
+    app.save_folder(&scope.account, id.clone(), e).await?;
     Ok(Json(json!({ "id": id })))
 }
 
-async fn edit_folder(State(app): Ctx, Path(id): Path<Uuid>, Json(e): Json<FolderEdit>) -> Api {
+async fn edit_folder(
+    State(app): Ctx,
+    Path(id): Path<Uuid>,
+    Query(scope): Query<Scope>,
+    Json(e): Json<FolderEdit>,
+) -> Api {
     let id = id.to_string();
-    app.check_folder(&id).await?;
-    app.save_folder(id, e).await?;
+    app.check_folder(&scope.account, &id).await?;
+    app.save_folder(&scope.account, id, e).await?;
     Ok(Json(json!({})))
 }
 
-async fn remove_folder(State(app): Ctx, Path(id): Path<Uuid>) -> Api {
-    app.store.delete_folder(&id.to_string()).await?;
+async fn remove_folder(State(app): Ctx, Path(id): Path<Uuid>, Query(scope): Query<Scope>) -> Api {
+    let id = id.to_string();
+    app.check_folder(&scope.account, &id).await?;
+    app.store.delete_folder(&scope.account, &id).await?;
     Ok(Json(json!({})))
 }
 
@@ -300,10 +453,10 @@ struct NewImage {
     caption: String,
 }
 
-async fn create(State(app): Ctx, Json(n): Json<NewImage>) -> Api {
+async fn create(State(app): Ctx, Query(scope): Query<Scope>, Json(n): Json<NewImage>) -> Api {
     let (name, caption) = (n.name.trim(), n.caption.trim());
     check_text(name, caption)?;
-    app.check_folder(&n.folder).await?;
+    app.check_folder(&scope.account, &n.folder).await?;
     let incoming = format!("incoming/{}/image", n.id);
     let head = match app.s3.head_object().bucket(&app.bucket).key(&incoming).send().await {
         Ok(h) => h,
@@ -339,10 +492,15 @@ struct Edit {
     folder: String,
 }
 
-async fn edit(State(app): Ctx, Path(id): Path<Uuid>, Json(e): Json<Edit>) -> Api {
+async fn edit(
+    State(app): Ctx,
+    Path(id): Path<Uuid>,
+    Query(scope): Query<Scope>,
+    Json(e): Json<Edit>,
+) -> Api {
     let (name, caption) = (e.name.trim(), e.caption.trim());
     check_text(name, caption)?;
-    app.check_folder(&e.folder).await?;
+    app.check_folder(&scope.account, &e.folder).await?;
     if !app.store.edit(&id.to_string(), name, caption, &e.folder).await? {
         return Err(GONE);
     }
@@ -388,10 +546,15 @@ async fn main() -> Result<(), lambda_http::Error> {
         store: Store::new(aws_sdk_dynamodb::Client::new(&aws), config::var("TABLE")?),
         s3: aws_sdk_s3::Client::from_conf(s3_config),
         bucket: config::var("BUCKET")?,
+        ses: aws_sdk_sesv2::Client::new(&aws),
+        main_email: config::var("EMAIL_TO")?,
         sessions: Sessions::new(&password),
     });
 
     let private = Router::new()
+        .route("/api/accounts", get(accounts).post(create_account))
+        .route("/api/accounts/{id}", patch(edit_account).delete(remove_account))
+        .route("/api/accounts/{id}/confirmation", post(resend_confirmation))
         .route("/api/queue", get(queue))
         .route("/api/history", get(history))
         .route("/api/folders", post(create_folder))

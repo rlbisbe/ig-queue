@@ -1,4 +1,4 @@
-use crate::store::{Claim, Folder, GENERAL, Image, Store};
+use crate::store::{Account, Claim, Folder, Image, MAIN, Store, general};
 use anyhow::{Context, Result, bail};
 use aws_sdk_sesv2::{
     primitives::Blob,
@@ -24,13 +24,12 @@ pub struct Sender {
     pub s3: aws_sdk_s3::Client,
     pub ses: aws_sdk_sesv2::Client,
     pub bucket: String,
-    pub from: String,
-    pub to: String,
+    /// Sender address. None sends from the address of each account to itself.
+    pub from: Option<String>,
+    /// The main account's address until it is edited.
+    pub main_email: String,
     pub tz: Tz,
 }
-
-/// The lock of the "everything is empty" email, which belongs to no folder.
-const EMPTY_LOCK: &str = "empty";
 
 impl Sender {
     /// The scheduled run: one email per folder, at most once per local day.
@@ -46,11 +45,31 @@ impl Sender {
     }
 
     async fn run(&self, now: DateTime<Utc>, day: Option<&str>) -> Result<Vec<String>> {
-        let folders = self.store.folders().await?;
-        let (mut sent, mut failed, mut all_empty) = (vec![], vec![], true);
-        for folder in &folders {
-            // One folder's problem doesn't stop the others.
-            match self.once(day, &folder.id, now, self.send_next(folder, now)).await {
+        let (mut sent, mut failed) = (vec![], vec![]);
+        // One account's or folder's problem doesn't stop the others.
+        for account in self.store.accounts(&self.main_email).await? {
+            if let Err(e) = self.run_account(&account, now, day, &mut sent, &mut failed).await {
+                failed.push(format!("{}: {e:#}", account.name));
+            }
+        }
+        // An error makes Lambda try again later. Folders already sent today are skipped then.
+        if !failed.is_empty() {
+            bail!("{} (sent: {sent:?})", failed.join("; "));
+        }
+        Ok(sent)
+    }
+
+    async fn run_account(
+        &self,
+        account: &Account,
+        now: DateTime<Utc>,
+        day: Option<&str>,
+        sent: &mut Vec<String>,
+        failed: &mut Vec<String>,
+    ) -> Result<()> {
+        let mut all_empty = true;
+        for folder in self.store.folders(&account.id).await? {
+            match self.once(day, &folder.id, now, self.send_next(account, &folder, now)).await {
                 Ok(Done::Yes(name)) => {
                     all_empty = false;
                     sent.push(name);
@@ -59,13 +78,16 @@ impl Sender {
                 Ok(Done::Nothing) => {}
                 Err(e) => {
                     all_empty = false;
-                    failed.push(format!("{}: {e:#}", folder.name));
+                    failed.push(format!("{}, {}: {e:#}", account.name, folder.name));
                 }
             }
         }
         if all_empty {
-            self.once(day, EMPTY_LOCK, now, async {
+            // Its lock belongs to no folder.
+            let lock = if account.id == MAIN { "empty".into() } else { format!("empty#{}", account.id) };
+            self.once(day, &lock, now, async {
                 self.email(
+                    &account.email,
                     "Instagram: la cola está vacía",
                     "No quedan imágenes por publicar. Sube más para continuar.",
                     None,
@@ -75,11 +97,7 @@ impl Sender {
             })
             .await?;
         }
-        // An error makes Lambda try again later. Folders already sent today are skipped then.
-        if !failed.is_empty() {
-            bail!("{} (sent: {sent:?})", failed.join("; "));
-        }
-        Ok(sent)
+        Ok(())
     }
 
     /// Does the work under its lock for the day, if there is a day.
@@ -108,7 +126,7 @@ impl Sender {
     }
 
     /// Emails the next image of a folder and returns its name. None if the folder is empty.
-    async fn send_next(&self, folder: &Folder, now: DateTime<Utc>) -> Result<Option<String>> {
+    async fn send_next(&self, account: &Account, folder: &Folder, now: DateTime<Utc>) -> Result<Option<String>> {
         let Some(img) = self.store.next(&folder.id).await? else { return Ok(None) };
         let left = (self.store.pending_count(&folder.id).await? - 1).max(0);
         let bytes = self
@@ -126,18 +144,18 @@ impl Sender {
             .into_bytes();
 
         let verb = if left == 1 { "queda" } else { "quedan" };
-        let place = if folder.id == GENERAL { String::new() } else { format!(" · {}", folder.name) };
+        let place = if folder.id == general(&account.id) { String::new() } else { format!(" · {}", folder.name) };
         let subject = format!("Instagram{place}: {} ({verb} {left})", img.name);
         let body = if img.caption.is_empty() { "(sin texto)" } else { &img.caption };
-        self.email(&subject, body, Some(attachment(&img, bytes.to_vec())?)).await?;
+        self.email(&account.email, &subject, body, Some(attachment(&img, bytes.to_vec())?)).await?;
 
-        if !self.store.mark_sent(&img.id, &folder.name, now).await? {
+        if !self.store.mark_sent(&account.id, &img.id, &folder.name, now).await? {
             tracing::warn!(id = img.id, "image was deleted while it was being sent");
         }
         Ok(Some(img.name))
     }
 
-    async fn email(&self, subject: &str, body: &str, file: Option<Attachment>) -> Result<()> {
+    async fn email(&self, to: &str, subject: &str, body: &str, file: Option<Attachment>) -> Result<()> {
         let utf8 = |t: &str| Content::builder().data(t).charset("UTF-8").build();
         let message = Message::builder()
             .subject(utf8(subject)?)
@@ -146,8 +164,8 @@ impl Sender {
             .build();
         self.ses
             .send_email()
-            .from_email_address(&self.from)
-            .destination(Destination::builder().to_addresses(&self.to).build())
+            .from_email_address(self.from.as_deref().unwrap_or(to))
+            .destination(Destination::builder().to_addresses(to).build())
             .content(EmailContent::builder().simple(message).build())
             .send()
             .await

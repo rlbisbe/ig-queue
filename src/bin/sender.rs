@@ -9,14 +9,13 @@ use serde_json::{Value, json};
 async fn main() -> Result<(), Error> {
     config::init_tracing();
     let aws = aws_config::load_defaults(BehaviorVersion::latest()).await;
-    let to = config::var("EMAIL_TO")?;
     let sender = Sender {
         store: Store::new(aws_sdk_dynamodb::Client::new(&aws), config::var("TABLE")?),
         s3: aws_sdk_s3::Client::new(&aws),
         ses: aws_sdk_sesv2::Client::new(&aws),
         bucket: config::var("BUCKET")?,
-        from: config::var("EMAIL_FROM").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| to.clone()),
-        to,
+        from: config::var("EMAIL_FROM").ok().filter(|v| !v.is_empty()),
+        main_email: config::var("EMAIL_TO")?,
         tz: config::var("TIMEZONE")?.parse()?,
     };
     let sender = &sender;

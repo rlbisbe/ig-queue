@@ -46,7 +46,10 @@ h1 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -.01em; margin: 0; }
 
 /* Header */
 .app-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1.25rem; padding: .6rem 1rem; background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
-.app-brand { display: inline-flex; align-items: center; gap: .5rem; font-weight: 700; font-size: 1.05rem; }
+.app-brand { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; min-height: 40px; margin-left: -.4rem; padding: .3rem .4rem; background: none; border-color: transparent; font-weight: 700; font-size: 1.05rem; }
+.app-brand img { flex: none; }
+#account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-logout { flex: none; }
 .app-brand img { border-radius: 7px; display: block; }
 .app-main { max-width: 720px; margin: 0 auto; padding: .5rem 1rem calc(3rem + env(safe-area-inset-bottom)); }
 
@@ -107,6 +110,15 @@ textarea { min-height: 130px; resize: vertical; }
 .button-inline { flex: none; min-height: 40px; padding: .35rem .8rem; font-size: .875rem; }
 .folder-empty { margin: 0; padding: 1rem; border: 1px dashed var(--color-border-strong); border-radius: var(--radius); color: var(--color-muted); font-size: .9rem; text-align: center; }
 
+/* Accounts */
+.account { display: flex; align-items: center; gap: .5rem; }
+.account .row { grid-template-columns: 1fr; flex: 1; min-width: 0; }
+.account .row[aria-current=true] { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.account .text { display: block; white-space: nowrap; text-overflow: ellipsis; }
+.warning { color: var(--color-danger); font-size: .8rem; font-weight: 600; }
+.unconfirmed { display: flex; align-items: center; gap: .85rem; margin-bottom: 1.1rem; padding: .75rem .85rem; border-radius: var(--radius); background: var(--color-danger-soft); font-size: .9rem; }
+.unconfirmed p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+
 /* Image cards */
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; }
 .row { display: grid; grid-template-columns: 72px 1fr; gap: .85rem; width: 100%; padding: .75rem .85rem; border-color: var(--color-border); border-radius: var(--radius); box-shadow: var(--shadow-sm); font-weight: 400; line-height: 1.5; text-align: left; }
@@ -149,7 +161,7 @@ textarea { min-height: 130px; resize: vertical; }
 
 <div id="app" hidden>
   <header class="app-header">
-    <span class="app-brand"><img src="icon.svg" alt="" width="28" height="28">Cola de Instagram</span>
+    <button id="account" class="app-brand" aria-haspopup="dialog" title="Cambiar de cuenta"><img src="icon.svg" alt="" width="28" height="28"><span id="account-name">Cola de Instagram</span><span aria-hidden="true">▾</span></button>
     <button id="logout" class="app-logout">Salir</button>
   </header>
   <main class="app-main">
@@ -165,6 +177,10 @@ textarea { min-height: 130px; resize: vertical; }
     <div id="status" class="status" role="status" hidden></div>
     </div>
     <section id="panel" role="tabpanel" aria-labelledby="tab-queue">
+      <div id="unconfirmed" class="unconfirmed" hidden>
+        <p></p>
+        <button id="resend" class="button-inline">Reenviar</button>
+      </div>
       <div id="folders"></div>
       <ul id="list" class="list"></ul>
       <p id="empty" class="empty" hidden>Todavía no se ha enviado nada.</p>
@@ -206,16 +222,47 @@ textarea { min-height: 130px; resize: vertical; }
   </form>
 </dialog>
 
+<dialog id="accounts" class="app-dialog" aria-labelledby="accounts-title">
+  <div class="record-form">
+    <h2 id="accounts-title">Cuentas</h2>
+    <ul id="account-list" class="list"></ul>
+    <div class="dialog-actions">
+      <button type="button" class="button-accent-outline" id="new-account">+ Nueva cuenta</button>
+      <button type="button" id="accounts-close">Cerrar</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="account-editor" class="app-dialog" aria-labelledby="account-title">
+  <form class="record-form">
+    <h2 id="account-title"></h2>
+    <label for="account-field">Nombre</label>
+    <input id="account-field" name="name" maxlength="40" required autocomplete="off">
+    <label for="account-email">Correo que recibe las imágenes</label>
+    <input id="account-email" name="email" type="email" maxlength="254" required autocomplete="off">
+    <p class="hint">Si el correo es nuevo, AWS le enviará un enlace. Hasta que lo abras no se le envía nada.</p>
+    <div class="status error" role="alert" hidden></div>
+    <div class="dialog-actions">
+      <button type="button" class="button-danger-outline" id="account-delete">Eliminar</button>
+      <button type="button" id="account-close">Cerrar</button>
+      <button class="button-primary" id="account-save">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 const $ = (q) => document.querySelector(q);
 const OFFLINE = 'Sin conexión. Ves la última copia guardada en este dispositivo.';
-const MAX_BYTES = 20 * 1024 * 1024, MAX_CAPTION = 2200, GENERAL = 'general';
+const MAX_BYTES = 20 * 1024 * 1024, MAX_CAPTION = 2200, MAIN = 'main';
 let tab = 'queue', folders = [], current = null, target = null, loadId = 0;
 
-async function api(method, path, body) {
+let accounts = saved('accounts', MAIN)?.accounts || [], account = saved('account', MAIN) || MAIN;
+
+// Every request says which account it is about.
+async function api(method, path, body, about = account) {
   let r;
   try {
-    r = await fetch('api/' + path, {
+    r = await fetch(`api/${path}?account=${encodeURIComponent(about)}`, {
       method,
       headers: body ? { 'content-type': 'application/json' } : {},
       body: body && JSON.stringify(body),
@@ -236,8 +283,7 @@ function say(el, msg, error = true) {
 function showLogin() {
   forget();
   say($('#status'), '');
-  $('#editor').close();
-  $('#folder-editor').close();
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
   $('#app').hidden = true;
   $('#login').hidden = false;
 }
@@ -297,7 +343,7 @@ function folderView(f) {
     el('button', { className: 'back', textContent: '‹ Carpetas', onclick: leave }),
     el('div', { className: 'folder-header' },
       el('h2', { className: 'folder-title' }, el('span', { className: 'folder-name', textContent: f.name }), badge(n)),
-      ...(f.id === GENERAL ? [] : [el('button', { className: 'button-inline', textContent: 'Editar', ariaLabel: `Editar ${f.name}`, onclick: () => openFolder(f) })]),
+      ...(f === folders[0] ? [] : [el('button', { className: 'button-inline', textContent: 'Editar', ariaLabel: `Editar ${f.name}`, onclick: () => openFolder(f) })]),
       el('button', { className: 'button-inline button-accent-outline add', textContent: '+ Imágenes', ariaLabel: `Añadir imágenes a ${f.name}`, disabled: uploading, onclick: () => { target = f.id; $('#files').click(); } })),
     n ? el('ul', { className: 'list' }, ...f.images.map(card)) : el('p', { className: 'folder-empty', textContent: 'No hay imágenes en esta carpeta.' }),
   ];
@@ -356,7 +402,7 @@ async function load(ready = () => true) {
 // Loads the open tab, then updates the rest of the copy on this device.
 async function refresh() {
   try {
-    await load();
+    await Promise.all([load(), loadAccounts()]);
     if ($('#status').textContent === OFFLINE) say($('#status'), '');
     await keepCopy();
   } catch (x) {
@@ -367,6 +413,8 @@ async function refresh() {
 
 async function select(name) {
   tab = name;
+  folders = [];
+  showAccount();
   for (const t of ['queue', 'history']) $('#tab-' + t).setAttribute('aria-selected', t === name);
   $('#panel').setAttribute('aria-labelledby', 'tab-' + name);
   $('#new-folder').hidden = true;
@@ -383,27 +431,37 @@ $('#tab-history').onclick = () => { say($('#status'), ''); clearFolder(); select
 // The copy on this device: the last lists, and the thumbnails of the images in them.
 // It lets the app open at once and without a connection. Logging out deletes it.
 let copyId = 0;
-function saved(name) {
-  try { return JSON.parse(localStorage.getItem('saved-' + name)); } catch { return null; }
+function key(name, about) { return 'saved-' + name + (about === MAIN ? '' : '-' + about); }
+function saved(name, about = account) {
+  try { return JSON.parse(localStorage.getItem(key(name, about))); } catch { return null; }
 }
-function save(name, data) {
-  try { localStorage.setItem('saved-' + name, JSON.stringify(data)); } catch { /* Full or blocked: no copy. */ }
+function save(name, data, about = account) {
+  try { localStorage.setItem(key(name, about), JSON.stringify(data)); } catch { /* Full or blocked: no copy. */ }
 }
 function forget() {
   copyId++;
   loadId++;
-  for (const name of ['queue', 'history']) try { localStorage.removeItem('saved-' + name); } catch { /* Blocked. */ }
+  accounts = [];
+  account = MAIN;
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith('saved-')) localStorage.removeItem(k); } catch { /* Blocked. */ }
   if (window.caches) caches.delete('thumbs').catch(() => {});
 }
 
 async function keepCopy() {
   if (!window.caches) return;
-  const mine = ++copyId, other = tab === 'queue' ? 'history' : 'queue';
+  const mine = ++copyId, open = tab, images = [];
   try {
-    const data = await api('GET', other);
-    if (mine !== copyId) return;
-    save(other, data);
-    const images = [...(saved('queue')?.folders || []).flatMap((f) => f.images), ...(saved('history')?.images || [])];
+    for (const { id } of accounts) {
+      for (const name of ['queue', 'history']) {
+        if (id !== account || name !== open) {
+          const data = await api('GET', name, null, id);
+          if (mine !== copyId) return;
+          save(name, data, id);
+        }
+        const copy = saved(name, id);
+        images.push(...(name === 'queue' ? (copy?.folders || []).flatMap((f) => f.images) : copy?.images || []));
+      }
+    }
     const wanted = new Map(images.map((i) => [i.thumb.split('?')[0], i.thumb]));
     const cache = await caches.open('thumbs');
     for (const { url } of await cache.keys()) if (!wanted.delete(url)) await cache.delete(url);
@@ -446,13 +504,13 @@ async function put(url, body, type) {
   if (!r.ok) throw new Error('el almacenamiento ha rechazado la subida');
 }
 
-async function upload(file, folder) {
+async function upload(file, folder, about) {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('usa JPEG, PNG o WebP');
   if (file.size > MAX_BYTES) throw new Error('ocupa más de 20 MB');
   const thumb = await thumbnail(file);
   const u = await api('POST', 'uploads', { content_type: file.type, size: file.size, thumb_size: thumb.size });
   await Promise.all([put(u.image_url, file, file.type), put(u.thumb_url, thumb, 'image/jpeg')]);
-  return (await api('POST', 'images', { id: u.id, name: file.name.slice(0, 200), folder })).id;
+  return (await api('POST', 'images', { id: u.id, name: file.name.slice(0, 200), folder }, about)).id;
 }
 
 function busy(on) {
@@ -461,7 +519,7 @@ function busy(on) {
 }
 
 $('#files').onchange = async (e) => {
-  const files = [...e.target.files], folder = target, done = [], failed = [];
+  const files = [...e.target.files], folder = target, about = account, done = [], failed = [];
   e.target.value = '';
   if (!files.length) return;
   busy(true);
@@ -470,14 +528,14 @@ $('#files').onchange = async (e) => {
   const waiting = [...files];
   const worker = async () => {
     for (let f; (f = waiting.shift());) {
-      try { done.push(await upload(f, folder)); } catch (x) { failed.push(`${f.name}: ${x.message}`); }
+      try { done.push(await upload(f, folder, about)); } catch (x) { failed.push(`${f.name}: ${x.message}`); }
       progress();
     }
   };
   await Promise.all([worker(), worker(), worker()]);
   say($('#status'), failed.length ? 'No se han añadido:\n' + failed.join('\n') : '');
   busy(false);
-  if (tab !== 'queue' || !done.length) return;
+  if (tab !== 'queue' || account !== about || !done.length) return;
   try {
     await load(() => done.every((id) => pending().some((i) => i.id === id)));
     const only = files.length === 1 && pending().find((i) => i.id === done[0]);
@@ -524,13 +582,13 @@ form.querySelector('img').onerror = (e) => { if (current && e.target.src !== cur
 $('#editor').onclose = () => { form.querySelector('img').removeAttribute('src'); };
 
 // Runs a change from a dialog, closes it and shows the result.
-async function change(dialog, run, ready) {
+async function change(dialog, run, after) {
   const buttons = dialog.querySelectorAll('.button-primary, .button-danger-outline');
   for (const b of buttons) b.disabled = true;
   try {
     const result = await run();
     dialog.close();
-    await load(() => ready(result));
+    await after(result);
   } catch (x) {
     say(dialog.open ? dialog.querySelector('.status') : $('#status'), x.message);
   }
@@ -542,12 +600,12 @@ form.onsubmit = (e) => {
   const { id } = current, name = form.elements.name.value.trim(), caption = form.caption.value.trim(), folder = form.elements.folder.value;
   change($('#editor'),
     () => api('PATCH', 'images/' + id, { name, caption, folder }),
-    () => pending().some((i) => i.id === id && i.name === name && i.caption === caption && i.folder === folder));
+    () => load(() => pending().some((i) => i.id === id && i.name === name && i.caption === caption && i.folder === folder)));
 };
 $('#delete').onclick = (e) => {
   if (!confirmed(e.target)) return;
   const { id } = current;
-  change($('#editor'), () => api('DELETE', 'images/' + id), () => !pending().some((i) => i.id === id));
+  change($('#editor'), () => api('DELETE', 'images/' + id), () => load(() => !pending().some((i) => i.id === id)));
 };
 
 // Folders
@@ -570,13 +628,98 @@ folderForm.onsubmit = (e) => {
   const id = folder?.id, name = folderForm.elements.name.value.trim();
   change($('#folder-editor'),
     () => (id ? api('PATCH', 'folders/' + id, { name }) : api('POST', 'folders', { name })),
-    (made) => folders.some((f) => f.id === (id || made.id) && f.name === name));
+    (made) => load(() => folders.some((f) => f.id === (id || made.id) && f.name === name)));
 };
 $('#folder-delete').onclick = (e) => {
   if (!confirmed(e.target)) return;
   const { id, images } = folder;
   change($('#folder-editor'), () => api('DELETE', 'folders/' + id),
-    () => !folders.some((f) => f.id === id) && images.every((i) => folders[0].images.some((g) => g.id === i.id)));
+    () => load(() => !folders.some((f) => f.id === id) && images.every((i) => folders[0].images.some((g) => g.id === i.id))));
+};
+
+// Accounts
+const accountForm = $('#account-editor form');
+let edited = null;
+
+function showAccount() {
+  const a = accounts.find((x) => x.id === account);
+  $('#account-name').textContent = a?.name || 'Cola de Instagram';
+  $('#unconfirmed').hidden = a?.confirmed !== false || tab !== 'queue';
+  $('#unconfirmed p').textContent = a ? `Falta confirmar ${a.email}. Abre el enlace del correo de Amazon Web Services; hasta entonces no se le envía nada.` : '';
+  $('#account-list').replaceChildren(...accounts.map((x) => el('li', { className: 'account' },
+    el('button', { className: 'row', ariaCurrent: String(x.id === account), onclick: () => { $('#accounts').close(); if (x.id !== account) choose(x.id); } },
+      el('div', {},
+        el('span', { className: 'name', textContent: x.name }),
+        el('span', { className: 'text', textContent: x.email }),
+        ...(x.confirmed === false ? [el('span', { className: 'warning', textContent: 'Falta confirmar el correo' })] : []))),
+    el('button', { className: 'button-inline', textContent: 'Editar', ariaLabel: `Editar ${x.name}`, onclick: () => openAccount(x) }))));
+}
+
+function choose(id) {
+  account = id;
+  save('account', id, MAIN);
+  say($('#status'), '');
+  clearFolder();
+  return select('queue');
+}
+
+let accountsId = 0;
+async function loadAccounts(ready = () => true) {
+  const mine = ++accountsId;
+  for (let attempt = 0; ; attempt++) {
+    const data = await api('GET', 'accounts');
+    if (mine !== accountsId || $('#app').hidden) return;
+    accounts = data.accounts;
+    if (ready() || attempt === 5) {
+      save('accounts', data, MAIN);
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    if (mine !== accountsId) return;
+  }
+  // It may have been deleted on another device.
+  if (!accounts.some((a) => a.id === account)) return choose(MAIN);
+  showAccount();
+}
+
+function openAccount(a) {
+  edited = a;
+  $('#accounts').close();
+  $('#account-title').textContent = a ? 'Editar cuenta' : 'Nueva cuenta';
+  accountForm.elements.name.value = a?.name || '';
+  accountForm.elements.email.value = a?.email || '';
+  $('#account-delete').hidden = !a || a.id === MAIN;
+  say(accountForm.querySelector('.status'), '');
+  disarm($('#account-delete'));
+  $('#account-editor').showModal();
+}
+$('#account').onclick = () => { showAccount(); $('#accounts').showModal(); };
+$('#accounts-close').onclick = () => $('#accounts').close();
+$('#new-account').onclick = () => openAccount(null);
+$('#account-close').onclick = () => $('#account-editor').close();
+
+accountForm.onsubmit = (e) => {
+  e.preventDefault();
+  const id = edited?.id, name = accountForm.elements.name.value.trim(), email = accountForm.elements.email.value.trim();
+  change($('#account-editor'),
+    () => (id ? api('PATCH', 'accounts/' + id, { name, email }) : api('POST', 'accounts', { name, email })),
+    async (made) => {
+      await loadAccounts(() => accounts.some((a) => a.id === (id || made.id) && a.name === name && a.email === email));
+      if (!id) await choose(made.id);
+    });
+};
+$('#account-delete').onclick = (e) => {
+  if (!confirmed(e.target)) return;
+  const { id } = edited;
+  change($('#account-editor'), () => api('DELETE', 'accounts/' + id), () => loadAccounts(() => !accounts.some((a) => a.id === id)));
+};
+$('#resend').onclick = async (e) => {
+  e.target.disabled = true;
+  try {
+    await api('POST', `accounts/${account}/confirmation`);
+    say($('#status'), 'Correo enviado. Mira también en spam.', false);
+  } catch (x) { say($('#status'), x.message); }
+  e.target.disabled = false;
 };
 
 // An installed app has no reload button, so it catches up when it comes back to the screen.

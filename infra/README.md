@@ -49,7 +49,7 @@ The `aws` commands go in CloudShell too, which is already signed in as you.
    In the repository, under **Settings > Secrets and variables > Actions > New repository secret**, add:
 
    - `AWS_DEPLOY_ROLE_ARN`: what the command showed.
-   - `EMAIL_TO`: the address that gets the daily images and the alerts.
+   - `EMAIL_TO`: the address of the first account, which also gets the alerts.
    - `EMAIL_FROM`, optional: a sender on a domain verified in SES. See "Avoiding the spam folder" in the [README](../README.md).
 
    They are secrets because the repository is public, and so are its deployment logs.
@@ -67,7 +67,7 @@ The `aws` commands go in CloudShell too, which is already signed in as you.
 
 ## Day to day
 
-- **Try the email.** This sends the next image of every folder now and moves them to the history. It doesn't count as the daily run.
+- **Try the email.** This sends the next image of every folder of every account now and moves them to the history. It doesn't count as the daily run.
 
   ```bash
   aws lambda invoke --region eu-north-1 --function-name ig-queue-sender --cli-binary-format raw-in-base64-out --payload '{"force": true}' /dev/stdout
@@ -86,6 +86,7 @@ The `aws` commands go in CloudShell too, which is already signed in as you.
 
 ## If something fails
 
+- **"Falta un permiso en AWS para añadir correos" in the app:** the bootstrap stack is older than the accounts. Run step 1 again.
 - **`Not authorized to perform sts:AssumeRoleWithWebIdentity`:** the run didn't come from `main`, or `GitHubSubject` in
   the bootstrap stack doesn't match the repository exactly.
 - **The very first deployment fails:** it leaves the stack in `ROLLBACK_COMPLETE`. Delete it in CloudFormation before

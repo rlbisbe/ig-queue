@@ -1,9 +1,11 @@
-//! DynamoDB access. One table, three kinds of item:
+//! DynamoDB access. One table, four kinds of item:
 //!
 //! - images: `id` is a UUID. `status` and `sort` feed the `by-status` index.
 //!   Pending images have the status `PENDING#<folder>` and sort by name.
-//!   Sent images sort by the time they were sent.
+//!   Sent images have the status `SENT` and sort by the time they were sent.
 //! - folders: `id` is `folder#<id>` and the status is `FOLDER`. The general one always exists and has no item.
+//! - accounts: `id` is `account#<id>` and the status is `ACCOUNT`. The main one always exists; it has an item
+//!   once it has been edited. `SENT` and `FOLDER` are the main account's: the others add `#<account>`.
 //! - daily locks: `id` is `run#YYYY-MM-DD#<folder>`. They have no `status`, so they stay out of the index.
 
 use crate::sort_key;
@@ -19,10 +21,13 @@ const INDEX: &str = "by-status";
 const PENDING: &str = "PENDING#";
 const FOLDER: &str = "FOLDER";
 const FOLDER_KEY: &str = "folder#";
-/// The folder for images that aren't in any other. It can't be renamed or deleted.
-pub const GENERAL: &str = "general";
+const GENERAL: &str = "general";
 const GENERAL_NAME: &str = "General";
 const SENT: &str = "SENT";
+const ACCOUNT: &str = "ACCOUNT";
+const ACCOUNT_KEY: &str = "account#";
+/// The first account. It can be edited but not deleted.
+pub const MAIN: &str = "main";
 
 type Item = HashMap<String, Av>;
 
@@ -43,6 +48,22 @@ pub struct Image {
 pub struct Folder {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Account {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+}
+
+/// The folder of an account for images that aren't in any other. It can't be renamed or deleted.
+pub fn general(account: &str) -> String {
+    of_account(GENERAL, account)
+}
+
+fn of_account(what: &str, account: &str) -> String {
+    if account == MAIN { what.into() } else { format!("{what}#{account}") }
 }
 
 #[derive(Clone)]
@@ -124,10 +145,52 @@ impl Store {
         self.list(&pending_status(folder)).await?.iter().map(parse).collect()
     }
 
-    /// All folders by name, with the general one first.
-    pub async fn folders(&self) -> Result<Vec<Folder>> {
-        let mut out = vec![Folder { id: GENERAL.into(), name: GENERAL_NAME.into() }];
-        for item in self.list(FOLDER).await? {
+    /// All accounts by name, with the main one first. `email` is the main one's until it's edited.
+    pub async fn accounts(&self, email: &str) -> Result<Vec<Account>> {
+        let name = email.split('@').next().unwrap_or(email);
+        let mut out = vec![Account { id: MAIN.into(), name: name.into(), email: email.into() }];
+        for item in self.list(ACCOUNT).await? {
+            let id = get(&item, "id")?;
+            let id = id.strip_prefix(ACCOUNT_KEY).context("account with a bad id")?.to_string();
+            let account = Account { id, name: get(&item, "name")?, email: get(&item, "email")? };
+            if account.id == MAIN { out[0] = account } else { out.push(account) }
+        }
+        Ok(out)
+    }
+
+    /// Creates an account, or replaces its name and address.
+    pub async fn save_account(&self, a: &Account) -> Result<()> {
+        self.db
+            .put_item()
+            .table_name(&self.table)
+            .item("id", s(format!("{ACCOUNT_KEY}{}", a.id)))
+            .item("name", s(&a.name))
+            .item("email", s(&a.email))
+            .item("status", s(ACCOUNT))
+            .item("sort", s(sort_key::pending(&a.name, &a.id)))
+            .send()
+            .await
+            .context("saving account")?;
+        Ok(())
+    }
+
+    /// Deletes an account and its folders. Its history stays in the table.
+    pub async fn delete_account(&self, id: &str) -> Result<()> {
+        for folder in self.folders(id).await? {
+            self.delete_item(format!("{FOLDER_KEY}{}", folder.id)).await.context("deleting folder")?;
+        }
+        self.delete_item(format!("{ACCOUNT_KEY}{id}")).await.context("deleting account")
+    }
+
+    async fn delete_item(&self, key: String) -> Result<()> {
+        self.db.delete_item().table_name(&self.table).key("id", s(key)).send().await?;
+        Ok(())
+    }
+
+    /// All folders of an account by name, with the general one first.
+    pub async fn folders(&self, account: &str) -> Result<Vec<Folder>> {
+        let mut out = vec![Folder { id: general(account), name: GENERAL_NAME.into() }];
+        for item in self.list(&of_account(FOLDER, account)).await? {
             let id = get(&item, "id")?;
             let id = id.strip_prefix(FOLDER_KEY).context("folder with a bad id")?.to_string();
             out.push(Folder { id, name: get(&item, "name")? });
@@ -136,13 +199,13 @@ impl Store {
     }
 
     /// Creates a folder, or renames it.
-    pub async fn save_folder(&self, f: &Folder) -> Result<()> {
+    pub async fn save_folder(&self, account: &str, f: &Folder) -> Result<()> {
         self.db
             .put_item()
             .table_name(&self.table)
             .item("id", s(format!("{FOLDER_KEY}{}", f.id)))
             .item("name", s(&f.name))
-            .item("status", s(FOLDER))
+            .item("status", s(of_account(FOLDER, account)))
             .item("sort", s(sort_key::pending(&f.name, &f.id)))
             .send()
             .await
@@ -151,18 +214,11 @@ impl Store {
     }
 
     /// Deletes a folder. Its pending images go to the general one first, so none is left behind.
-    pub async fn delete_folder(&self, id: &str) -> Result<()> {
+    pub async fn delete_folder(&self, account: &str, id: &str) -> Result<()> {
         for img in self.queue(id).await? {
-            self.edit(&img.id, &img.name, &img.caption, GENERAL).await?;
+            self.edit(&img.id, &img.name, &img.caption, &general(account)).await?;
         }
-        self.db
-            .delete_item()
-            .table_name(&self.table)
-            .key("id", s(format!("{FOLDER_KEY}{id}")))
-            .send()
-            .await
-            .context("deleting folder")?;
-        Ok(())
+        self.delete_item(format!("{FOLDER_KEY}{id}")).await.context("deleting folder")
     }
 
     async fn list(&self, status: &str) -> Result<Vec<Item>> {
@@ -189,15 +245,15 @@ impl Store {
         }
     }
 
-    /// The last sent images, newest first.
-    pub async fn history(&self, limit: i32) -> Result<Vec<Image>> {
+    /// The last images an account sent, newest first.
+    pub async fn history(&self, account: &str, limit: i32) -> Result<Vec<Image>> {
         self.db
             .query()
             .table_name(&self.table)
             .index_name(INDEX)
             .key_condition_expression("#s = :s")
             .expression_attribute_names("#s", "status")
-            .expression_attribute_values(":s", s(SENT))
+            .expression_attribute_values(":s", s(of_account(SENT, account)))
             .scan_index_forward(false)
             .limit(limit)
             .send()
@@ -305,9 +361,9 @@ impl Store {
         }
     }
 
-    /// Moves an image to history, with the name its folder had.
+    /// Moves an image to the history of its account, with the name its folder had.
     /// Returns false if it was deleted meanwhile.
-    pub async fn mark_sent(&self, id: &str, folder: &str, now: DateTime<Utc>) -> Result<bool> {
+    pub async fn mark_sent(&self, account: &str, id: &str, folder: &str, now: DateTime<Utc>) -> Result<bool> {
         let at = now.to_rfc3339_opts(SecondsFormat::Millis, true);
         let r = self
             .db
@@ -318,7 +374,7 @@ impl Store {
             .condition_expression("begins_with(#s, :p)")
             .expression_attribute_names("#s", "status")
             .expression_attribute_names("#o", "sort")
-            .expression_attribute_values(":sent", s(SENT))
+            .expression_attribute_values(":sent", s(of_account(SENT, account)))
             .expression_attribute_values(":at", s(at))
             .expression_attribute_values(":f", s(folder))
             .expression_attribute_values(":p", s(PENDING))
@@ -376,13 +432,6 @@ impl Store {
     }
 
     pub async fn release_day(&self, day: &str, folder: &str) -> Result<()> {
-        self.db
-            .delete_item()
-            .table_name(&self.table)
-            .key("id", s(lock_key(day, folder)))
-            .send()
-            .await
-            .context("releasing the daily lock")?;
-        Ok(())
+        self.delete_item(lock_key(day, folder)).await.context("releasing the daily lock")
     }
 }
