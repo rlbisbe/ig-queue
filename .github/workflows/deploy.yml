@@ -26,7 +26,7 @@ jobs:
       - name: Workflow and templates
         run: |
           pipx run actionlint-py==1.7.12.25
-          pipx run cfn-lint==1.64.0 --regions eu-north-1 -t infra/bootstrap.yaml template.yaml
+          pipx run cfn-lint==1.64.0 --regions eu-north-1 -t infra/bootstrap.yaml infra/domain.yaml template.yaml
 
   build:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

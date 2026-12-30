@@ -6,6 +6,7 @@ Every push to `main` that passes the tests is deployed by GitHub to `eu-north-1`
 |---|---|---|
 | `infra/bootstrap.yaml` | GitHub's deploy role, the roles of the functions and the schedule, the package bucket | you, once, and again if permissions change |
 | `infra/setup.sh` | Guides you through the setup below | you, once |
+| `infra/domain.yaml`, `infra/domain.sh` | A custom domain, optional | you, once |
 | `template.yaml` | Functions, table, image bucket, schedule, alerts, logs | GitHub |
 
 No AWS keys are stored: GitHub gets credentials that last an hour, for this repository's `main` only.
@@ -64,6 +65,17 @@ The `aws` commands go in CloudShell too, which is already signed in as you.
    ```bash
    aws cloudformation describe-stacks --region eu-north-1 --stack-name ig-queue --query "Stacks[0].Outputs[?OutputKey=='AppUrl'].OutputValue" --output text
    ```
+
+## A domain of your own
+
+Optional. In CloudShell, this asks for the domain and shows two CNAME records to add where its DNS is managed: one proves
+to AWS that it's yours, the other points `publicar.<domain>` at the app.
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/rlbisbe/ig-queue/main/infra/domain.sh)
+```
+
+The AWS address keeps working. A phone that installed the app from it has to install it again from the new one.
 
 ## Day to day
 
