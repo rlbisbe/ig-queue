@@ -207,7 +207,7 @@ fn file_name(name: &str, content_type: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::file_name;
+    use super::{file_name, with_link};
 
     #[test]
     fn the_link_comes_last() {
