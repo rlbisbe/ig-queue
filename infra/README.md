@@ -75,6 +75,9 @@ to AWS that it's yours, the other points `publicar.<domain>` at the app.
 bash <(curl -fsSL https://raw.githubusercontent.com/rlbisbe/ig-queue/main/infra/domain.sh)
 ```
 
+Then save `https://publicar.<domain>` as the GitHub secret `APP_URL` and run the **Deploy** workflow: the emails end with
+a link to the app, and without the secret it is the AWS address.
+
 The AWS address keeps working. A phone that installed the app from it has to install it again from the new one.
 
 ## Day to day

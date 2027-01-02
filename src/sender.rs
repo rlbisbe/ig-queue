@@ -29,6 +29,8 @@ pub struct Sender {
     /// The main account's address until it is edited.
     pub main_email: String,
     pub tz: Tz,
+    /// Where the app is: every email ends with it.
+    pub app_url: String,
 }
 
 impl Sender {
@@ -156,10 +158,11 @@ impl Sender {
     }
 
     async fn email(&self, to: &str, subject: &str, body: &str, file: Option<Attachment>) -> Result<()> {
+        let body = with_link(body, &self.app_url);
         let utf8 = |t: &str| Content::builder().data(t).charset("UTF-8").build();
         let message = Message::builder()
             .subject(utf8(subject)?)
-            .body(Body::builder().text(utf8(body)?).build())
+            .body(Body::builder().text(utf8(&body)?).build())
             .set_attachments(file.map(|f| vec![f]))
             .build();
         self.ses
@@ -172,6 +175,11 @@ impl Sender {
             .context("sending email")?;
         Ok(())
     }
+}
+
+/// The line keeps the link apart from the text that is copied into Instagram.
+fn with_link(body: &str, url: &str) -> String {
+    format!("{}\n\n──────────\nAbrir la aplicación: {url}\n", body.trim_end())
 }
 
 fn attachment(img: &Image, bytes: Vec<u8>) -> Result<Attachment> {
@@ -200,6 +208,12 @@ fn file_name(name: &str, content_type: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::file_name;
+
+    #[test]
+    fn the_link_comes_last() {
+        let body = with_link("Gorro de punto\n\n#punto\n", "https://app.example.com");
+        assert_eq!(body, "Gorro de punto\n\n#punto\n\n──────────\nAbrir la aplicación: https://app.example.com\n");
+    }
 
     #[test]
     fn attachment_names() {

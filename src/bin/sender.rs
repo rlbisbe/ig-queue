@@ -17,6 +17,7 @@ async fn main() -> Result<(), Error> {
         from: config::var("EMAIL_FROM").ok().filter(|v| !v.is_empty()),
         main_email: config::var("EMAIL_TO")?,
         tz: config::var("TIMEZONE")?.parse()?,
+        app_url: config::var("APP_URL")?,
     };
     let sender = &sender;
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {

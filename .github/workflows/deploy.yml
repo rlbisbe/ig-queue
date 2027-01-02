@@ -94,6 +94,7 @@ jobs:
         env:
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          APP_URL: ${{ secrets.APP_URL }}
         run: |
           # Files lose their permissions between jobs.
           chmod 755 target/lambda/*/bootstrap
@@ -102,7 +103,7 @@ jobs:
             --s3-bucket "ig-queue-deploy-$account-$AWS_REGION" \
             --output-template-file packaged.yaml > /dev/null
           aws cloudformation deploy --template-file packaged.yaml --stack-name ig-queue \
-            --parameter-overrides "EmailTo=$EMAIL_TO" "EmailFrom=$EMAIL_FROM" --no-fail-on-empty-changeset
+            --parameter-overrides "EmailTo=$EMAIL_TO" "EmailFrom=$EMAIL_FROM" "AppUrl=$APP_URL" --no-fail-on-empty-changeset
       - name: Check that the site answers
         run: |
           url=$(aws cloudformation describe-stacks --stack-name ig-queue \

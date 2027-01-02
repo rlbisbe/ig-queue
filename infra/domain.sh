@@ -77,3 +77,5 @@ record "$SUB" "$TARGET"
 echo "Waiting for the app to answer there. You can stop with Ctrl-C: it will work once the record is seen."
 until [[ "$(curl -fsS --max-time 25 "https://$NAME" 2>/dev/null)" == *"Cola de Instagram"* ]]; do printf . ; sleep 15; done
 printf '\n✓ The app is at https://%s\n' "$NAME"
+printf '\nFor the emails to link to it, save this as the GitHub secret APP_URL, then run the Deploy workflow:\n'
+printf '  https://%s\n  https://github.com/%s/settings/secrets/actions/new\n' "$NAME" "$REPO"

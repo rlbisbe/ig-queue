@@ -10,6 +10,10 @@ Parameters:
     Type: String
     Default: ""
     Description: Sender address on a domain already verified in SES. Empty means send from EmailTo.
+  AppUrl:
+    Type: String
+    Default: ""
+    Description: Address of the app, shown at the end of every email. Empty means the one AWS gives it.
   PostTime:
     Type: String
     Default: "0 9 ? * MON-SAT *"
@@ -22,6 +26,9 @@ Parameters:
     Default: /ig-queue/password
     AllowedPattern: "/.+"
     Description: SSM SecureString holding the login password. Create it before deploying.
+
+Conditions:
+  OwnAddress: !Not [!Equals [!Ref AppUrl, ""]]
 
 Globals:
   Function:
@@ -104,6 +111,7 @@ Resources:
           EMAIL_TO: !Ref EmailTo
           EMAIL_FROM: !Ref EmailFrom
           TIMEZONE: !Ref TimeZone
+          APP_URL: !If [OwnAddress, !Ref AppUrl, !GetAtt AppFunctionUrl.FunctionUrl]
       # Two retries, then an alert through SNS, which works even if SES is the problem.
       EventInvokeConfig:
         MaximumRetryAttempts: 2
